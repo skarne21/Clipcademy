@@ -45,6 +45,38 @@ class FailedGeminiCall(unittest.TestCase):
             self.fail('a failed v1 Gemini call left its v2 clip waiting forever')
         self.assertEqual(run.returncode, 0, run.stderr)
 
+    def test_rate_limit_retries_with_a_call_budget(self):
+        import gemini
+
+        calls = []
+
+        def transport(url, headers, body):
+            calls.append(1)
+            if len(calls) < 3:
+                raise gemini.ProviderError(429, 'provider debug text')
+            return {'candidates': [{'content': {'parts': [{'text': '{"ok": true}'}]}}]}
+
+        client = gemini.Gemini('key', transport=transport, max_calls=3, sleep=lambda seconds: None)
+        self.assertEqual(client.generate_json([{'text': 'hi'}]), {'ok': True})
+        self.assertEqual(len(calls), 3)
+        with self.assertRaises(gemini.CallBudgetExceeded):
+            client.generate_json([{'text': 'hi'}])
+        self.assertEqual(len(calls), 3)
+
+    def test_non_retryable_bad_request_is_not_repeated(self):
+        import gemini
+
+        calls = []
+
+        def transport(url, headers, body):
+            calls.append(1)
+            raise gemini.ProviderError(400, 'bad request details')
+
+        client = gemini.Gemini('key', transport=transport, sleep=lambda seconds: None)
+        with self.assertRaises(gemini.ProviderError):
+            client.generate_json([{'text': 'hi'}])
+        self.assertEqual(len(calls), 1)
+
 
 if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == 'probe':

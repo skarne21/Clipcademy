@@ -56,3 +56,33 @@ class MalformedAttempts(unittest.TestCase):
                 with self.assertRaises(GradingError) as caught:
                     grade(attempt('rep-q1', 'B', {field: [[]]}), {})
                 self.assertEqual((caught.exception.status, caught.exception.field), (400, 'remediation_state.' + field))
+
+
+class BoundedAttempts(unittest.TestCase):
+    def test_old_attempts_are_evicted_but_recent_duplicates_remain_idempotent(self):
+        from courses import AttemptCache
+
+        attempts = AttemptCache(max_size=2)
+        first = attempt('rep-q1', 'B', {}, 'first')
+        second = attempt('rep-q1', 'B', {}, 'second')
+        third = attempt('rep-q1', 'B', {}, 'third')
+        original = grade(first, attempts)
+        grade(second, attempts)
+        self.assertEqual(grade(first, attempts), original)  # makes first most recent
+        grade(third, attempts)
+        self.assertEqual(len(attempts), 2)
+        self.assertIn(first['attempt_id'], attempts)
+        self.assertNotIn(second['attempt_id'], attempts)
+
+
+class UploadBudget(Platform):
+    def test_combined_pdf_size_is_checked_before_generation(self):
+        import courses
+
+        course = self.new_course()
+        cid = course['course_id']
+        self.upload(cid, 'one.pdf', b'%PDF' + b'a' * (courses.MAX_TOTAL_UPLOAD // 2))
+        self.upload(cid, 'two.pdf', b'%PDF' + b'b' * (courses.MAX_TOTAL_UPLOAD // 2))
+        status, _, body = call(self.app, 'POST', f'/teacher/courses/{cid}/generate', {}, AUTH)
+        self.assertEqual(status, 413, body)
+        self.assertIsNone(self.store.latest_job(cid))
