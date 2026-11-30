@@ -162,5 +162,6 @@ The implementation then passed these green checks:
 - `node e2e/class-loop.mjs`: passed, including post-refresh confidence persistence and returning to the same question
   after reviewing clips.
 - `npm run build` and `node --check e2e/class-loop.mjs`: passed.
+- GitHub Actions release run for pushed implementation `e84ef1e`: passed [Course platform release checks](https://github.com/skarne21/Clipcademy/actions/runs/46530499184), including Python course/video tests, web build, and browser smoke tests.
 
 Green implementation commit: `531e0d6` (`feat(US-55): ship recall-first course flow`).
