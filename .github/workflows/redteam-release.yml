@@ -1,0 +1,52 @@
+name: Course platform release checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  course-platform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install test and browser dependencies
+        run: |
+          python -m pip install pillow
+          cd web && npm ci
+          cd ../video/remotion && npm ci && npx remotion browser ensure
+      - name: Python course, grading, and video tests
+        run: |
+          python -m unittest discover -s learning -p 'test_*.py' -q
+          python -m unittest discover -s video -p 'test_*.py' -q
+          python -m unittest discover -s video/course -p 'test_*.py' -q
+      - name: Deterministic course benchmark
+        if: hashFiles('benchmark/run.py') != ''
+        run: python benchmark/run.py --output benchmark/results.json
+      - name: Build web pages
+        run: cd web && npm run build
+      - name: Browser smoke tests
+        run: |
+          cd web
+          npm run dev -- --host 127.0.0.1 > /tmp/clipcademy-vite.log 2>&1 &
+          for i in $(seq 1 30); do curl --fail --silent http://127.0.0.1:5173/home.html >/dev/null && break; sleep 1; done
+          node e2e/home.mjs
+          node e2e/class-loop.mjs
+          node e2e/teacher-review.mjs
+      - name: Save evidence and commit SHA
+        if: always()
+        run: |
+          mkdir -p release-evidence
+          printf '%s\n' "$GITHUB_SHA" > release-evidence/commit.txt
+          if [ -f benchmark/results.json ]; then cp benchmark/results.json release-evidence/; fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: course-platform-release-evidence
+          path: release-evidence/

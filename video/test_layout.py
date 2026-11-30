@@ -5,6 +5,7 @@ Written before the fix (TDD). Renders single frames with Remotion and checks pix
 students see rather than a layout constant. Skipped when Node or the Remotion packages are missing.
 """
 import json
+import importlib.util
 import shutil
 import subprocess
 import tempfile
@@ -65,7 +66,8 @@ def caption_columns(image):
             if all(c > 245 for c in px[x, y]) or (px[x, y][0] > 245 and 190 < px[x, y][1] < 225 and px[x, y][2] < 90)}
 
 
-@unittest.skipUnless(shutil.which('npx') and (REMOTION / 'node_modules').exists(), 'needs Node and `npm ci` in video/remotion')
+@unittest.skipUnless(shutil.which('npx') and (REMOTION / 'node_modules').exists() and
+                     importlib.util.find_spec('PIL'), 'needs Node, Remotion packages, and Pillow')
 class CaptionLayoutTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

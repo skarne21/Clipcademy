@@ -5,6 +5,7 @@ video/test_layout.py does for captions. Skipped when Node or the Remotion packag
 Written before the implementation (TDD red).
 """
 import json
+import importlib.util
 import shutil
 import subprocess
 import sys
@@ -43,7 +44,8 @@ def ink(p):
     return all(c < 90 for c in p)
 
 
-@unittest.skipUnless(shutil.which('npx') and (REMOTION / 'node_modules').exists(), 'needs Node and `npm ci` in video/remotion')
+@unittest.skipUnless(shutil.which('npx') and (REMOTION / 'node_modules').exists() and
+                     importlib.util.find_spec('PIL'), 'needs Node, Remotion packages, and Pillow')
 class TemplatesDrawInsideTheBoard(unittest.TestCase):
     def test_each_template(self):
         import templates
