@@ -86,3 +86,44 @@ class UploadBudget(Platform):
         status, _, body = call(self.app, 'POST', f'/teacher/courses/{cid}/generate', {}, AUTH)
         self.assertEqual(status, 413, body)
         self.assertIsNone(self.store.latest_job(cid))
+
+
+class DraftPublication(Platform):
+    def make_draft(self):
+        course = self.new_course()
+        self.upload(course['course_id'])
+        call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
+        self.worker.run_next()
+        return course
+
+    def publish(self, course):
+        return call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", {}, AUTH)
+
+    def test_class_is_hidden_until_teacher_publishes(self):
+        course = self.make_draft()
+        view = self.view(course['course_id'])
+        self.assertEqual(view['clips'], [])
+        self.assertEqual(len(view['draft']['clips']), 2)
+        status, _, body = call(self.app, 'GET', f"/courses/{course['join_code']}")
+        self.assertEqual((status, body['error']['field']), (409, 'course'))
+        self.assertEqual(self.publish(course)[0], 200)
+        self.assertEqual(call(self.app, 'GET', f"/courses/{course['join_code']}")[0], 200)
+        self.assertIsNone(self.view(course['course_id'])['draft'])
+
+    def test_regenerate_keeps_published_class_until_next_publish(self):
+        course = self.make_draft()
+        self.publish(course)
+        before = call(self.app, 'GET', f"/courses/{course['join_code']}")[2]
+        call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
+        self.worker.run_next()
+        self.assertEqual(call(self.app, 'GET', f"/courses/{course['join_code']}")[2], before)
+        self.assertEqual(self.publish(course)[0], 200)
+        self.assertNotEqual(call(self.app, 'GET', f"/courses/{course['join_code']}")[2], before)
+
+    def test_draft_media_requires_private_preview_key(self):
+        course = self.make_draft()
+        url = self.view(course['course_id'])['draft']['clips'][0]['video_url']
+        self.assertIn('preview=', url)
+        path, query = url.split('?', 1)
+        self.assertEqual(call(self.app, 'GET', path)[0], 404)
+        self.assertEqual(call(self.app, 'GET', path, headers={'X-Preview': query.split('=', 1)[1]})[0], 200)
