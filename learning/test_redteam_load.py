@@ -51,7 +51,7 @@ class CourseLoad(Platform):
             body = {'attempt_id': str(uuid.uuid4()), 'session_id': str(uuid.uuid4()), 'version': version,
                     'objective_id': 'price_changes',
                     'question_id': f"{course['course_id']}-price_changes-q1",
-                    'selected_choice_id': 'A', 'remediation_state': {}}
+                    'selected_choice_id': 'A', 'remediation_state': {}, 'confidence': 'sure'}
             return call(self.app, 'POST', f"/courses/{course['join_code']}/attempts", body)[0]
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:

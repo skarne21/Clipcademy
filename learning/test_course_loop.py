@@ -51,10 +51,10 @@ class Loop(Platform):
         self.state = {}
         self.q = lambda tail: f"{self.course['course_id']}-price_changes-{tail}"
 
-    def answer(self, question, choice, state=None):
+    def answer(self, question, choice, state=None, confidence='unsure'):
         body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes', 'question_id': self.q(question),
                 'selected_choice_id': choice, 'remediation_state': self.state if state is None else state,
-                'version': self.version, 'session_id': self.session_id}
+                'version': self.version, 'session_id': self.session_id, 'confidence': confidence}
         status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)
         if status == 200:
             self.state = result['remediation_state']
@@ -118,6 +118,22 @@ class Loop(Platform):
         self.assertEqual(self.answer('q1', 'Z')[0], 400)
         self.assertEqual(self.answer('nope', 'A')[0], 400)
 
+    def test_answer_confidence_is_required_and_limited_to_supported_values(self):
+        body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes', 'question_id': self.q('q1'),
+                'selected_choice_id': 'A', 'remediation_state': {}, 'version': self.version,
+                'session_id': self.session_id}
+        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)
+        self.assertEqual(status, 400)
+        self.assertEqual(result['error']['field'], 'confidence')
+        body['confidence'] = 'certainly'
+        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)
+        self.assertEqual(status, 400)
+        self.assertEqual(result['error']['field'], 'confidence')
+        body['confidence'] = []
+        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)
+        self.assertEqual(status, 400)
+        self.assertEqual(result['error']['field'], 'confidence')
+
     def test_forged_browser_progress_cannot_skip_the_first_question(self):
         forged = {'objective_status': 'in_progress', 'expected_question_id': self.q('q2'),
                   'remediation_count': 0, 'satisfied_question_ids': [self.q('q1')], 'asked_retry_ids': []}
@@ -129,7 +145,7 @@ class Loop(Platform):
     def test_same_attempt_sent_twice_gets_the_same_result(self):
         body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes', 'question_id': self.q('q1'),
                 'selected_choice_id': 'B', 'remediation_state': {}, 'version': self.version,
-                'session_id': self.session_id}
+                'session_id': self.session_id, 'confidence': 'guessed'}
         status, _, first = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)
         again = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)[2]
         self.assertEqual(status, 200, first)
@@ -143,7 +159,7 @@ class OlderCourse(Platform):
         version = call(self.app, 'GET', f"/courses/{course['join_code']}")[2]['version']
         body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes',
                 'question_id': f"{course['course_id']}-price_changes-q1", 'selected_choice_id': 'B',
-                'remediation_state': {}, 'version': version, 'session_id': str(uuid.uuid4())}
+                'remediation_state': {}, 'version': version, 'session_id': str(uuid.uuid4()), 'confidence': 'sure'}
         status, _, result = call(self.app, 'POST', f"/courses/{course['join_code']}/attempts", body)
         self.assertEqual((status, result['action']), (200, 'needs_review'))
         self.assertEqual(result['feedback'], 'It falls when supply rises.')

@@ -70,6 +70,8 @@ const click = (label) => page.evaluate((l) => {
 }, label)
 const answer = async (letter) => {
   await page.evaluate((l) => [...document.querySelectorAll('.choice-button')].find((b) => b.innerText.trim().startsWith(l)).click(), letter)
+  await waitText('How sure are you?')
+  await click('Unsure')
   await click('Check answer')
 }
 const videoSrc = () => page.evaluate(() => document.querySelector('video')?.getAttribute('src') ?? '')
@@ -79,13 +81,28 @@ await page.evaluate(() => localStorage.clear())
 await page.reload({ waitUntil: 'networkidle0' })
 await waitText('Osmosis')
 await click('Osmosis')
+// A fresh objective starts with retrieval, before its teaching clip.
+await waitText('What crosses the membrane in osmosis?')
+await click('Review lesson clips')
+assert.equal(await page.evaluate(() => {
+  const key = Object.keys(localStorage).find((k) => k.startsWith('clipcademy-class-progress-'))
+  return JSON.parse(localStorage.getItem(key)).osmosis.step
+}), 'clips')
 await waitText('clip 1 of 1')
 await click('Answer the question')
 await waitText('What crosses the membrane in osmosis?')
+assert.equal(attempts.length, 0, 'reviewing clips does not submit an answer')
 
 // Wrong: feedback, then the follow-up clip for that mistake (US-42).
 await answer('B')
 await waitText('The membrane blocks solutes; water moves.')
+assert.equal(await page.evaluate(() => {
+  const key = Object.keys(localStorage).find((k) => k.startsWith('clipcademy-class-progress-'))
+  return JSON.parse(localStorage.getItem(key)).osmosis.last_result.confidence
+}), 'unsure')
+assert.equal(attempts[0].confidence, 'unsure')
+assert.ok((await text()).includes('Why'))
+await waitText('Watch explanation')
 assert.equal(attempts[0].question_id, 'q1')
 assert.ok(attempts[0].attempt_id, 'attempt_id is sent')
 await click('Watch explanation')
@@ -96,6 +113,10 @@ assert.match(await videoSrc(), /solutes_move_followup$/)
 await page.reload({ waitUntil: 'networkidle0' })
 await waitText('Only water crosses')
 assert.match(await videoSrc(), /solutes_move_followup$/)
+assert.equal(await page.evaluate(() => {
+  const key = Object.keys(localStorage).find((k) => k.startsWith('clipcademy-class-progress-'))
+  return JSON.parse(localStorage.getItem(key)).osmosis.last_result.confidence
+}), 'unsure', 'confidence remains saved after a refresh')
 
 // Then a fresh retry, sent with the saved remediation state.
 await click('Now a new question')
@@ -114,7 +135,7 @@ await waitText('Needs review')
 await click('Osmosis')
 await waitText('Restart')
 await click('Restart')
-await waitText('clip 1 of 1')
+await waitText('What crosses the membrane in osmosis?')
 
 await browser.close()
 console.log('class-loop: all checks passed')
