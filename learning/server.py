@@ -67,7 +67,7 @@ def make_server_app(data_dir, web_dist, teacher_token, pipeline=None, start_work
     data_dir = Path(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
     study = biology.make_app(db_path=os.environ.get('CLIPCADEMY_DB') or str(data_dir / 'study.db'),
-                             allowed_origins=_env_list('CLIPCADEMY_ALLOWED_ORIGINS', '*'),
+                             allowed_origins=_env_list('CLIPCADEMY_ALLOWED_ORIGINS'),
                              build_ids=_env_list('CLIPCADEMY_BUILD_IDS'),
                              admin_token=os.environ.get('CLIPCADEMY_ADMIN_TOKEN'),
                              video_app=biology._load_video_app())

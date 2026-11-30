@@ -1,7 +1,7 @@
 // Home page (US-48): students type a class code, teachers type the teacher password.
 import '../style.css'
 import './platform.css'
-import { api, h, mount, remember } from './dom.js'
+import { api, h, mount, session } from './dom.js'
 
 const app = document.getElementById('app')
 
@@ -37,7 +37,7 @@ async function signIn(password) {
   } catch (err) {
     return err.status === 401 ? 'That password isn’t right.' : `Couldn't sign in. ${err.message}`
   }
-  remember.set('clipcademy-teacher-token', password) // the key teach.js reads
+  session.set('clipcademy-teacher-token', password) // the key teach.js reads
   location.href = '/teach.html'
 }
 

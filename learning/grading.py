@@ -57,6 +57,11 @@ def _read_state(raw, packet):
              "remediation_count": raw.get("remediation_count", 0),
              "satisfied_question_ids": raw.get("satisfied_question_ids", []),
              "asked_retry_ids": raw.get("asked_retry_ids", [])}
+    if state["expected_question_id"] is not None and not isinstance(state["expected_question_id"], str):
+        _bad(f"{STATE_FIELD}.expected_question_id", "must be a question ID or null")
+    for field in ("satisfied_question_ids", "asked_retry_ids"):
+        if not isinstance(state[field], list) or not all(isinstance(item, str) for item in state[field]):
+            _bad(f"{STATE_FIELD}.{field}", "must be a list of question IDs")
     checks = [
         ("objective_status", state["objective_status"] in STATUSES, f"must be one of {', '.join(STATUSES)}"),
         ("expected_question_id", state["expected_question_id"] is None or state["expected_question_id"] in set(required) | retries,
@@ -91,6 +96,10 @@ def grade(req, attempts, packets=None, key=None, questions=None):
         if seen_req != req:
             _bad("attempt_id", "already used for a different submission", 409)
         return copy.deepcopy(seen_result)
+
+    for field in ("objective_id", "question_id", "selected_choice_id"):
+        if not isinstance(req.get(field), str):
+            _bad(field, "must be a text ID")
 
     packet = packets.get(req.get("objective_id"))
     if packet is None:

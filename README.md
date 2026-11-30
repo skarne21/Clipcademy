@@ -12,7 +12,7 @@ The repo holds two apps that share one server, one video renderer and the same g
 | --- | --- | --- |
 | Content | Generated from any teacher's notes by Gemini | 35 hand-written clips on DNA replication, repair, transcription and translation |
 | Who gets in | Students with a 6-character class code; teachers with the teacher password | Study participants with a participant code (`P01`…) |
-| Review | None: clips go live when generated; the teacher can delete any | Every item must pass the content audit (`Context/content-audit.csv`) |
+| Review | Generated clips and questions stay private until a named teacher reviews and publishes them | Every item must pass the content audit (`Context/content-audit.csv`) |
 | Pages | `/` (home), `/teach.html`, `/class.html` | `/index.html` |
 
 The biology lessons are also available as a class with the code **`BIO101`** (DNA replication and DNA repair), using
@@ -66,8 +66,8 @@ press "Make clips"  ─────────────────►    1.
                                              2 retry questions per mistake
                                           4. ElevenLabs voices and Remotion animates
                                              each clip
-watch clips, delete any bad ones  ◄────── "N clips and M questions are live"
-share the class code  ──────────────────────────────────────────────────────────►   type the code on /
+watch clips and check sources      ◄────── private draft ready for review
+publish reviewed class, share code ──────────────────────────────────────────►   type the code on /
                                                                                      watch the intro clips
                                                                                      answer from memory
                                                                                      wrong → follow-up clip
@@ -75,13 +75,15 @@ share the class code  ───────────────────�
 ```
 
 A course with four topics makes about 30 clips. Expect roughly 6 minutes of writing plus 15–25 seconds of rendering
-per clip, and about $0.05 of ElevenLabs credit per clip. Pressing **Make clips** again replaces the course's clips and
-questions. No Gemini call ever happens while a student is using the app.
+per clip, and about $0.05 of ElevenLabs credit per clip. Pressing **Make clips** again creates a new private draft;
+the published class stays available until the teacher publishes its replacement. No Gemini call happens during a
+student session.
 
 **Grading.** Students' answers are graded on the server by `learning/grading.py`, the same rules the study app uses.
 Each wrong choice maps to a misconception; the first miss plays that misconception's v1 clip and a retry question, a
 second miss plays the v2 clip and a second retry, and two follow-up cycles per topic end in Needs review. Progress is
-saved in the student's browser per class code, so a refresh resumes where they were.
+saved in the student's browser per published class version, while the server owns the grading state. A refresh resumes
+the same version; publishing a new version starts fresh progress and gives an old tab a clear reload message.
 
 ## Repository map
 
@@ -136,11 +138,12 @@ Features are built test-first: the failing test is committed before the code tha
 
 ## Limits to know
 
-- **No review step on the course platform.** Gemini's clips and questions reach students without a person checking
-  them first. Each clip lists its sources on screen, and the teacher can delete any clip or question.
-- **One shared teacher password**, no individual teacher accounts. **Students are anonymous**, and their progress
-  lives only in their browser.
+- **Teacher review before release.** Generated clips and questions are private drafts. The teacher checks video,
+  questions, and source quotes, then enters a reviewer name and publishes. Previously published content remains live
+  while a replacement is reviewed.
+- **One shared teacher password**, no individual teacher accounts. **Students are anonymous**; course progress is
+  saved in their browser and held by the server for grading.
 - **Five scene types** (steps, compare, flow, term, myth/fact). Subjects that need real diagrams would need new ones.
-- **Notes must be PDF, .txt or .md**, up to 18 MB each. Quotes from text files are checked word for word against the
-  notes; quotes from PDFs aren't.
+- **Notes must be PDF, .txt or .md**, up to 18 MB each and under 14 MB combined per course. Quotes from text files are
+  checked word for word; quotes from PDFs require the teacher's manual check before Publish.
 - **One machine.** The worker runs inside the web container, one job at a time.

@@ -149,7 +149,7 @@ class VideoService:
 
     def __call__(self, environ, start_response):
         headers=[('Content-Type','application/json; charset=utf-8'),('Cache-Control','no-store')]
-        allowed=os.environ.get('CLIPCADEMY_ALLOWED_ORIGINS','*').split(',');origin=environ.get('HTTP_ORIGIN')
+        allowed=os.environ.get('CLIPCADEMY_ALLOWED_ORIGINS','').split(',');origin=environ.get('HTTP_ORIGIN')
         if '*' in allowed: headers.append(('Access-Control-Allow-Origin','*'))
         elif origin in [s.strip() for s in allowed]: headers.extend([('Access-Control-Allow-Origin',origin),('Vary','Origin')])
         method=environ['REQUEST_METHOD'];path=environ.get('PATH_INFO','/')

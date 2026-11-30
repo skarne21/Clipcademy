@@ -43,3 +43,13 @@ export const remember = {
     try { value == null ? localStorage.removeItem(key) : localStorage.setItem(key, value) } catch { /* private window */ }
   },
 }
+
+// Teacher sign-in lasts only for this tab. Student progress uses the separate localStorage helper above.
+export const session = {
+  get(key) {
+    try { return sessionStorage.getItem(key) } catch { return null }
+  },
+  set(key, value) {
+    try { value == null ? sessionStorage.removeItem(key) : sessionStorage.setItem(key, value) } catch { /* private window */ }
+  },
+}

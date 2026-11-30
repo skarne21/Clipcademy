@@ -6,6 +6,7 @@ Gemini clip scripts (video/course/generate.py) → Gemini quiz questions (video/
 written to the job row, so the teacher page can show them. A failing job never crashes the server.
 """
 import json
+import logging
 import sys
 import threading
 import traceback
@@ -17,6 +18,8 @@ sys.path.insert(0, str(COURSE_CODE))
 
 from courses import now  # noqa: E402
 
+LOG = logging.getLogger(__name__)
+
 
 class RealPipeline:
     """Gemini + ElevenLabs + Remotion. The keys come from the environment or video/.env."""
@@ -24,6 +27,11 @@ class RealPipeline:
     def __init__(self, env=None, env_file=None):
         self.env, self.env_file = env, env_file
         self._client = None
+        self.job_id = None
+
+    def start_job(self, job_id):
+        self.job_id = job_id
+        self._client = None  # A fresh provider budget for every queued course job.
 
     def client(self):
         import gemini
@@ -31,7 +39,7 @@ class RealPipeline:
             kwargs = {'env': self.env} if self.env is not None else {}
             if self.env_file is not None:
                 kwargs['env_file'] = self.env_file
-            self._client = gemini.Gemini(gemini.load_key(**kwargs))
+            self._client = gemini.Gemini(gemini.load_key(**kwargs), job_id=self.job_id)
         return self._client
 
     def generate(self, course_id, title, materials, courses_root, progress=None):
@@ -45,11 +53,15 @@ class RealPipeline:
 
     def render(self, script, courses_root):
         import render_course
+        LOG.info('render_call job=%s variant=%s', self.job_id or '-', script.get('variant_id'))
         return render_course.render(script, root=courses_root)
 
 
 def _message(err):
     text = str(err).strip() or type(err).__name__
+    if 'API key' not in text and ('ElevenLabs' in text or 'Gemini' in text):
+        provider = 'ElevenLabs' if 'ElevenLabs' in text else 'Gemini'
+        return f'{provider} service request failed; check the server log and try again.'
     return text if len(text) < 600 else text[:600] + '…'
 
 
@@ -97,6 +109,8 @@ class Worker:
         stage = lambda text: self.store.update_job(jid, stage=text)  # noqa: E731
         self.store.update_job(jid, status='running', stage='Starting')
         try:
+            if hasattr(self.pipeline, 'start_job'):
+                self.pipeline.start_job(jid)
             course = self.store.course(cid)
             uploads = sorted((self.root / cid / 'uploads').glob('*'))
             if not uploads:
@@ -113,10 +127,7 @@ class Worker:
             if not scripts:
                 raise RuntimeError('Gemini made no usable clips. ' + '; '.join(
                     s.get('reason', '') for s in report.get('skipped', []))[:400])
-            self.store.replace_all(cid)
-            for q in qs.get('questions', []):
-                self.store.add_question(cid, {**q, 'objective_label': q.get('objective_label') or labels.get(q['objective_id'], '')})
-            made, errors = 0, []
+            rendered, errors = [], []
             for n, script in enumerate(scripts, 1):
                 stage(f'Rendering clip {n} of {len(scripts)}')
                 try:
@@ -124,15 +135,18 @@ class Worker:
                 except Exception as err:
                     errors.append({'variant_id': script.get('variant_id'), 'reason': _message(err)})
                     continue
-                self.store.add_clip(cid, script, record, labels.get(script['objective_id'], ''))
-                made += 1
+                rendered.append((script, record, labels.get(script['objective_id'], '')))
+            made = len(rendered)
             summary = {'clips': made, 'questions': len(qs.get('questions', [])),
                        'skipped': report.get('skipped', []) + qs.get('skipped', []) + errors}
             if made == 0:
                 self.store.update_job(jid, status='failed', stage='Rendering failed', report=summary, finished_at=now(),
                                       message='No clip could be rendered: ' + errors[0]['reason'])
             else:
-                self.store.update_job(jid, status='done', stage='Live for your class', report=summary, finished_at=now(),
-                                      message=f'{made} clips and {summary["questions"]} questions are live for your class.')
+                questions = [{**q, 'objective_label': q.get('objective_label') or labels.get(q['objective_id'], '')}
+                             for q in qs.get('questions', [])]
+                self.store.set_draft(cid, questions, rendered)
+                self.store.update_job(jid, status='done', stage='Ready for review', report=summary, finished_at=now(),
+                                      message=f'{made} clips and {summary["questions"]} questions are ready to review.')
         except Exception as err:
             self.store.update_job(jid, status='failed', stage='Stopped', message=_message(err), finished_at=now())

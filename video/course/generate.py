@@ -241,28 +241,37 @@ def generate(course, materials, client=None, root=COURSES, title=None, max_objec
 
     def storyboard(task):
         obj, plan, n = task
+        key = (obj['objective_id'], plan['variant_id'])
         intros = len(obj['clips'])
         position = f'clip {n} of {intros}' if n <= intros else 'follow-up after a wrong answer'
-        if plan['variant_id'].endswith('_followup_2'):
-            first = (obj['objective_id'], plan['variant_id'][:-2])
-            if first in finished:
-                finished[first].wait()
-            clip, errors = results.get(first, (None, ['missing']))
-            plan = {**plan, 'first_narration': '' if errors else clip['scenes'][0]['narration']}
-        reply = client.generate_json(_storyboard_parts(course, title, obj, plan, position), system=STORYBOARD_SYSTEM, temperature=0.6)
-        clip = _normalize(reply, course, obj, plan)
-        errors = templates.validate(clip)
-        if errors:
-            reply = client.generate_json(_storyboard_parts(course, title, obj, plan, position, clip, errors),
-                                         system=STORYBOARD_SYSTEM, temperature=0.4)
+        clip, errors = None, []
+        try:
+            if plan['variant_id'].endswith('_followup_2'):
+                first = (obj['objective_id'], plan['variant_id'][:-2])
+                if first in finished:
+                    if not finished[first].wait(timeout=330):
+                        raise TimeoutError('the first follow-up did not finish')
+                first_clip, first_errors = results.get(first, (None, ['missing']))
+                if first_errors:
+                    raise RuntimeError('the first follow-up failed')
+                plan = {**plan, 'first_narration': first_clip['scenes'][0]['narration']}
+            reply = client.generate_json(_storyboard_parts(course, title, obj, plan, position),
+                                         system=STORYBOARD_SYSTEM, temperature=0.6)
             clip = _normalize(reply, course, obj, plan)
             errors = templates.validate(clip)
-        key = (obj['objective_id'], plan['variant_id'])
-        with lock:
-            results[key] = (clip, errors)
-            count[0] += 1
-            done = count[0]
-        finished[key].set()
+            if errors:
+                reply = client.generate_json(_storyboard_parts(course, title, obj, plan, position, clip, errors),
+                                             system=STORYBOARD_SYSTEM, temperature=0.4)
+                clip = _normalize(reply, course, obj, plan)
+                errors = templates.validate(clip)
+        except Exception as err:
+            errors = [f'{type(err).__name__}: Gemini clip generation failed']
+        finally:
+            with lock:
+                results[key] = (clip, errors)
+                count[0] += 1
+                done = count[0]
+            finished[key].set()
         if progress:
             progress(done, len(tasks))
 
@@ -274,7 +283,7 @@ def generate(course, materials, client=None, root=COURSES, title=None, max_objec
             clip, errors = results[(obj['objective_id'], plan['variant_id'])]
             if errors:
                 skipped.append({'objective_id': obj['objective_id'], 'variant_id': plan['variant_id'],
-                                'reason': 'failed the clip checks twice', 'errors': errors})
+                                'reason': 'clip generation failed', 'errors': errors})
                 continue
             path = base / 'scripts' / f'{clip["topic_id"]}.{clip["objective_id"]}.{clip["variant_id"]}.json'
             path.write_text(json.dumps(clip, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')

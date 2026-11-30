@@ -1,11 +1,11 @@
-// Teachers (US-30, US-31, US-44): create a course, upload notes, make clips; delete any clip or question students shouldn’t see.
+// Teachers create courses, review generated drafts, then publish for students.
 import '../style.css'
 import './platform.css'
-import { api, h, mount, remember } from './dom.js'
+import { api, h, mount, session } from './dom.js'
 
 const app = document.getElementById('app')
 const KEY = 'clipcademy-teacher-token'
-let token = remember.get(KEY)
+let token = session.get(KEY)
 let poll = null
 
 const call = (method, path, opts = {}) => api(method, path, { ...opts, token })
@@ -15,7 +15,7 @@ const when = (iso) => (iso ? new Date(iso).toLocaleString() : '')
 
 function fail(err) {
   if (err.status === 401) {
-    remember.set(KEY, null)
+    session.set(KEY, null)
     token = null
     return signIn(err.message)
   }
@@ -27,11 +27,11 @@ function signIn(message) {
   let input
   mount(app,
     h('h1', {}, 'ClipCademy for teachers'),
-    h('p', { class: 'lede' }, 'Upload your class notes and get short stick-figure clips and practice questions. They go straight to your class, and you can delete any you don’t want.'),
+    h('p', { class: 'lede' }, 'Upload your class notes, review the short clips and questions, then publish the class for students.'),
     h('form', { class: 'stack', onsubmit: async (e) => {
       e.preventDefault()
       token = input.value.trim()
-      remember.set(KEY, token)
+      session.set(KEY, token)
       route()
     } },
       h('label', { for: 'pw', class: 'field-label' }, 'Teacher password'),
@@ -54,7 +54,7 @@ async function coursesScreen() {
   }
   mount(app,
     h('div', { class: 'topline' }, h('h1', {}, 'Your courses'),
-      h('button', { type: 'button', class: 'link', onclick: () => { remember.set(KEY, null); token = null; signIn() } }, 'Sign out')),
+      h('button', { type: 'button', class: 'link', onclick: () => { session.set(KEY, null); token = null; signIn() } }, 'Sign out')),
     h('form', { class: 'inline-form', onsubmit: create },
       h('label', { for: 'title', class: 'visually-hidden' }, 'New course title'),
       (title = h('input', { id: 'title', class: 'field', placeholder: 'New course title, e.g. Intro Economics', maxlength: '120' })),
@@ -101,10 +101,10 @@ function jobPanel(courseId, job, materials) {
       h('ul', {}, skipped.map((s) => h('li', { class: 'note' }, `${s.variant_id ?? s.objective_id ?? ''}: ${s.reason ?? ''}`)))),
     h('button', { type: 'button', class: 'primary', disabled: busy || !materials.length, onclick: start },
       busy ? 'Working…' : job ? 'Make clips again' : 'Make clips'),
-    job && job.status === 'done' && h('p', { class: 'note' }, 'Making clips again replaces this course’s clips and questions.'))
+    job && job.status === 'done' && h('p', { class: 'note' }, 'Making clips again creates a new draft. The published class stays available until you publish the draft.'))
 }
 
-function remove(kind, id) {
+function remove(courseId, kind, id) {
   // Two taps, like the MVP's Reset demo, so a stray click can't delete (and no blocking confirm dialog).
   return async (e) => {
     const button = e.currentTarget
@@ -114,13 +114,13 @@ function remove(kind, id) {
       return
     }
     try {
-      await call('DELETE', `/teacher/${kind}/${id}`)
+      await call('DELETE', `/teacher/courses/${courseId}/${kind}/${id}`)
       route()
     } catch (err) { fail(err) }
   }
 }
 
-function clipCard(c) {
+function clipCard(c, courseId, draft = false) {
   return h('article', { class: 'item-card' },
     h('div', { class: 'item-media' },
       h('video', { src: c.video_url, controls: true, playsinline: true, preload: 'metadata', class: 'clip-preview' },
@@ -132,11 +132,11 @@ function clipCard(c) {
       h('details', {}, h('summary', {}, 'Narration and sources'),
         h('p', {}, c.transcript),
         h('p', { class: 'note' }, `Sources: ${c.source_refs.join(', ')}`)),
-      h('div', { class: 'item-actions' },
-        h('button', { type: 'button', class: 'secondary', onclick: remove('clips', c.clip_id) }, 'Delete'))))
+      !draft && h('div', { class: 'item-actions' },
+        h('button', { type: 'button', class: 'secondary', onclick: remove(courseId, 'clips', c.clip_id) }, 'Delete'))))
 }
 
-function questionCard(q) {
+function questionCard(q, courseId, draft = false) {
   return h('article', { class: 'item-card' },
     h('div', { class: 'item-body' },
       h('div', { class: 'topline' }, h('h3', {}, q.prompt)),
@@ -144,8 +144,8 @@ function questionCard(q) {
         h('strong', {}, `${c.choice_id}. ${c.text}`), c.choice_id === q.correct_choice_id ? ' (correct)' : '',
         h('span', { class: 'block note' }, q.feedback[c.choice_id] ?? '')))),
       h('p', { class: 'note' }, `Sources: ${q.source_refs.join(', ')}`),
-      h('div', { class: 'item-actions' },
-        h('button', { type: 'button', class: 'secondary', onclick: remove('questions', q.question_id) }, 'Delete'))))
+      !draft && h('div', { class: 'item-actions' },
+        h('button', { type: 'button', class: 'secondary', onclick: remove(courseId, 'questions', q.question_id) }, 'Delete'))))
 }
 
 // US-47: how Gemini split the notes into topics, shown as soon as it has (while clips are still being made).
@@ -157,6 +157,7 @@ function topicsPanel(topics) {
     topics.map((t, i) => h('details', { class: 'topic', open: i === 0 },
       h('summary', {}, h('strong', {}, t.label), h('span', { class: 'note' }, ` · ${t.clips.length} intro clips · ${t.misconceptions.length} mistakes`)),
       h('h3', { class: 'field-label' }, 'From your notes'),
+      h('p', { class: 'note' }, t.excerpts_verified ? 'Source quotes checked against the text file.' : 'Source quotes are unverified. Check these against the uploaded PDF before publishing.'),
       h('ul', {}, t.excerpts.map((e) => h('li', {}, `“${e.text}” `, h('span', { class: 'note' }, e.ref)))),
       h('h3', { class: 'field-label' }, 'Intro clips teach'),
       h('ol', {}, t.clips.map((c) => h('li', {}, c.teaching_goal))),
@@ -166,36 +167,60 @@ function topicsPanel(topics) {
 
 async function courseScreen(courseId) {
   const view = await call('GET', `/teacher/courses/${courseId}`)
-  const { course, materials, job, clips, questions } = view
+  const { course, materials, job, clips, questions, draft } = view
   const link = `${location.origin}${view.share_path}`
   const status = h('p', { class: 'note', 'aria-live': 'polite' })
   const files = h('input', { type: 'file', id: 'files', multiple: true, accept: '.pdf,.txt,.md', class: 'visually-hidden',
     onchange: (e) => upload(course.course_id, [...e.target.files], status) })
   const groups = {}
   for (const c of clips) (groups[c.objective_id] ??= []).push(c)
+  const reviewer = h('input', { id: 'reviewer', class: 'field', maxlength: '120', placeholder: 'Your name' })
+  const checks = Object.fromEntries(['clips', 'questions', 'sources'].map((name) =>
+    [name, h('input', { type: 'checkbox', id: `check-${name}` })]))
   mount(app,
     h('a', { href: '#', class: 'back-link' }, '← Courses'),
     h('h1', {}, course.title),
     h('section', { class: 'panel share' },
-      h('p', {}, 'Students join at ', h('a', { href: link, target: '_blank', rel: 'noopener' }, link), ' with class code ', h('strong', { class: 'code' }, course.join_code)),
-      h('button', { type: 'button', class: 'secondary', onclick: async (e) => {
+      clips.length
+        ? h('p', {}, 'Students join at ', h('a', { href: link, target: '_blank', rel: 'noopener' }, link), ' with class code ', h('strong', { class: 'code' }, course.join_code))
+        : h('p', {}, 'Class code ', h('strong', { class: 'code' }, course.join_code), ' will work after you publish a reviewed draft.'),
+      clips.length && h('button', { type: 'button', class: 'secondary', onclick: async (e) => {
         try { await navigator.clipboard.writeText(link); e.target.textContent = 'Copied' } catch { e.target.textContent = 'Copy failed' }
       } }, 'Copy link')),
     h('section', { class: 'panel' },
       h('h2', {}, '1. Upload notes'),
-      h('p', { class: 'note' }, 'PDF (slides exported as PDF work too), .txt or .md, up to 18 MB each.'),
+      h('p', { class: 'note' }, 'PDF (slides exported as PDF work too), .txt or .md, up to 18 MB each and under 14 MB combined.'),
       materials.length ? h('ul', { class: 'file-list' }, materials.map((m) => h('li', {}, m.name, h('span', { class: 'note' }, ` ${Math.ceil(m.size / 1024)} KB`)))) : null,
       h('label', { for: 'files', class: 'secondary as-button' }, 'Choose files'), files, status),
     jobPanel(course.course_id, job, materials),
     topicsPanel(view.topics),
+    draft && h('section', { class: 'panel' },
+      h('h2', {}, '3. Review draft'),
+      h('p', { class: 'note' }, `${draft.clips.length} clips and ${draft.questions.length} questions are private until you publish. Watch each clip and check the questions and source quotes.`),
+      draft.clips.map((c) => clipCard(c, course.course_id, true)),
+      draft.questions.map((q) => questionCard(q, course.course_id, true)),
+      h('h3', {}, 'Review before publishing'),
+      h('label', { for: 'reviewer', class: 'field-label' }, 'Reviewer name'), reviewer,
+      h('label', {}, checks.clips, ' I watched every clip, including captions and narration.'),
+      h('label', {}, checks.questions, ' I checked every question, answer, and feedback.'),
+      h('label', {}, checks.sources, ' I checked every source quote against the uploaded notes, including PDFs.'),
+      h('button', { type: 'button', class: 'primary', onclick: async () => {
+        try {
+          await call('POST', `/teacher/courses/${course.course_id}/publish`, { body: {
+            reviewer: reviewer.value.trim(), checks: Object.fromEntries(Object.entries(checks).map(([key, input]) => [key, input.checked]))
+          } })
+          route()
+        }
+        catch (err) { err.status === 401 ? fail(err) : alert(err.message) }
+      } }, 'Publish reviewed class')),
     h('section', {},
-      h('h2', {}, '3. Clips'),
-      h('p', { class: 'note' }, clips.length ? `${clips.length} clips, live for your class. Delete any you don’t want students to see.` : 'Clips appear here when they’re ready.'),
+      h('h2', {}, 'Published clips'),
+      h('p', { class: 'note' }, clips.length ? `${clips.length} clips are live for your class. Delete any you don’t want students to see.` : 'No clips published yet.'),
       Object.values(groups).map((list) => h('div', { class: 'clip-group' },
-        list.map(clipCard)))),
+        list.map((c) => clipCard(c, course.course_id))))),
     h('section', {},
-      h('h2', {}, '4. Questions'),
-      questions.length ? [h('p', { class: 'note' }, `${questions.length} questions, live for your class.`), questions.map(questionCard)] : h('p', { class: 'note' }, 'Questions appear here when they’re ready.')))
+      h('h2', {}, 'Published questions'),
+      questions.length ? [h('p', { class: 'note' }, `${questions.length} questions, live for your class.`), questions.map((q) => questionCard(q, course.course_id))] : h('p', { class: 'note' }, 'Questions appear here when they’re ready.')))
   if (job && (job.status === 'queued' || job.status === 'running')) poll = setTimeout(route, 3000)
 }
 

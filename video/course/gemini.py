@@ -5,8 +5,11 @@ x-goog-api-key header, never in the URL, so it can't leak into logs. The model i
 """
 import base64
 import json
+import logging
 import os
 import re
+import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -16,6 +19,17 @@ ENV_FILE = HERE.parent / '.env'
 API = 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent'
 DEFAULT_MODEL = 'gemini-pro-latest'  # Google's alias for its newest Pro model, so a retirement can't break generation
 MAX_INLINE_BYTES = 18 * 1024 * 1024  # inline request data must stay under Gemini's ~20 MB request limit
+LOG = logging.getLogger(__name__)
+
+
+class ProviderError(RuntimeError):
+    def __init__(self, status, detail=''):
+        self.status, self.detail = status, detail
+        super().__init__(f'Gemini request failed with HTTP {status}')
+
+
+class CallBudgetExceeded(RuntimeError):
+    pass
 
 
 class MissingKey(RuntimeError):
@@ -68,7 +82,7 @@ def _urllib_transport(url, headers, body):
             return json.loads(response.read().decode('utf-8'))
     except urllib.error.HTTPError as err:
         detail = err.read().decode('utf-8', 'replace')[:500]
-        raise RuntimeError(f'Gemini request failed with HTTP {err.code}: {detail}') from None
+        raise ProviderError(err.code, detail) from None
 
 
 def parse_json(text):
@@ -78,21 +92,37 @@ def parse_json(text):
 
 
 class Gemini:
-    def __init__(self, key, model=None, transport=None):
+    def __init__(self, key, model=None, transport=None, max_calls=100, sleep=None, job_id=None):
         self.key = key
         self.model = model or os.environ.get('GEMINI_MODEL') or DEFAULT_MODEL
         self.transport = transport or _urllib_transport
+        self.max_calls, self.sleep, self.job_id = max_calls, sleep or time.sleep, job_id
+        self.calls, self.lock = 0, threading.Lock()
 
     def generate_json(self, parts, system=None, temperature=0.4):
         body = {'contents': [{'role': 'user', 'parts': parts}],
                 'generationConfig': {'responseMimeType': 'application/json', 'temperature': temperature}}
         if system:
             body['systemInstruction'] = {'parts': [{'text': system}]}
-        reply = self.transport(API.format(model=self.model),
-                               {'Content-Type': 'application/json', 'x-goog-api-key': self.key},
-                               json.dumps(body).encode('utf-8'))
+        payload = json.dumps(body).encode('utf-8')
+        for attempt in range(3):
+            with self.lock:
+                if self.calls >= self.max_calls:
+                    raise CallBudgetExceeded('Gemini call limit reached for this job')
+                self.calls += 1
+                call_number = self.calls
+            try:
+                reply = self.transport(API.format(model=self.model),
+                                       {'Content-Type': 'application/json', 'x-goog-api-key': self.key}, payload)
+                LOG.info('gemini_call job=%s call=%s result=ok', self.job_id or '-', call_number)
+                break
+            except ProviderError as err:
+                LOG.warning('gemini_call job=%s call=%s result=http_%s', self.job_id or '-', call_number, err.status)
+                if err.status != 429 and not 500 <= err.status < 600 or attempt == 2:
+                    raise
+                self.sleep(2 ** attempt)
         try:
             text = ''.join(p.get('text', '') for p in reply['candidates'][0]['content']['parts'])
         except (KeyError, IndexError, TypeError):
-            raise RuntimeError(f'Gemini returned no content: {json.dumps(reply)[:300]}') from None
+            raise RuntimeError('Gemini returned no usable content') from None
         return parse_json(text)

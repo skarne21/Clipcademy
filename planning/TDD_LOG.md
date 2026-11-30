@@ -104,6 +104,12 @@ can't pass on a native Windows checkout (see US-38); it passes inside the Docker
 | US-47 topic breakdown for teachers | #87 | `test_generate.py`, `test_courses.py` | `b676516` | 3 failed | `8e0260d` | all passed |
 | US-48 home page | #88 | `test_server.py`, `web/e2e/home.mjs` (browser) | `174d2d0` | both failed | `a09f4ac` | both passed |
 | US-49 biology lessons as class BIO101 | #89 | `learning/test_biology_class.py` | `0a633de` | 4 failed (404) | `603d1c9` | 5 passed |
+| US-50, US-51 critical red-team failures | #90, #91 | `video/course/test_redteam_hang.py`, `learning/test_redteam_probes.py` | `29ddb5a` | Gemini hang, lost class, malformed IDs | `2b38273` | 5 regression tests passed |
+| US-50, US-51, US-53 resource limits | #90, #91, #93 | same red-team tests | `06c87d9` | retry, cache, upload tests failed | `8622ae8` | all passed |
+| US-52 private draft and Publish | #92 | `learning/test_redteam_probes.py` | `72144a2` | 3 draft tests failed | `e5a61bc` | draft tests passed; browser test added |
+| US-50 class versions; US-52 named review | #90, #92 | `learning/test_redteam_probes.py`, `learning/test_courses.py` | `6588ae0`, `e34a1d3` | stale session and review tests failed | `e5a61bc` | all passed |
+| US-53 access and errors | #93 | `learning/test_redteam_probes.py`, `web/e2e/home.mjs` | `7fe0aa7`, `69ca83a` | scope, throttle, JSON error, credential storage failed | `e5a61bc` | API and Chrome passed |
+| US-51 server-owned progress; US-53 provider error privacy | #91, #93 | `learning/test_course_loop.py`, `learning/test_redteam_probes.py` | `b7098ed`, `ef5ae3d`, `c576b6c` | forged state, provider body and study 500 tests failed | `f4a8331` | all passed |
 
 Stories checked another way:
 
