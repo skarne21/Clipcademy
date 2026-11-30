@@ -113,10 +113,7 @@ class Worker:
             if not scripts:
                 raise RuntimeError('Gemini made no usable clips. ' + '; '.join(
                     s.get('reason', '') for s in report.get('skipped', []))[:400])
-            self.store.replace_all(cid)
-            for q in qs.get('questions', []):
-                self.store.add_question(cid, {**q, 'objective_label': q.get('objective_label') or labels.get(q['objective_id'], '')})
-            made, errors = 0, []
+            rendered, errors = [], []
             for n, script in enumerate(scripts, 1):
                 stage(f'Rendering clip {n} of {len(scripts)}')
                 try:
@@ -124,14 +121,17 @@ class Worker:
                 except Exception as err:
                     errors.append({'variant_id': script.get('variant_id'), 'reason': _message(err)})
                     continue
-                self.store.add_clip(cid, script, record, labels.get(script['objective_id'], ''))
-                made += 1
+                rendered.append((script, record, labels.get(script['objective_id'], '')))
+            made = len(rendered)
             summary = {'clips': made, 'questions': len(qs.get('questions', [])),
                        'skipped': report.get('skipped', []) + qs.get('skipped', []) + errors}
             if made == 0:
                 self.store.update_job(jid, status='failed', stage='Rendering failed', report=summary, finished_at=now(),
                                       message='No clip could be rendered: ' + errors[0]['reason'])
             else:
+                questions = [{**q, 'objective_label': q.get('objective_label') or labels.get(q['objective_id'], '')}
+                             for q in qs.get('questions', [])]
+                self.store.replace_content(cid, questions, rendered)
                 self.store.update_job(jid, status='done', stage='Live for your class', report=summary, finished_at=now(),
                                       message=f'{made} clips and {summary["questions"]} questions are live for your class.')
         except Exception as err:

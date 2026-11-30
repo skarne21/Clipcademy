@@ -163,6 +163,27 @@ class CourseStore:
         self.x('DELETE FROM clips WHERE course_id = ?', (course_id,))
         self.x('DELETE FROM questions WHERE course_id = ?', (course_id,))
 
+    def replace_content(self, course_id, questions, clips):
+        """Publish a rendered set in one SQLite transaction; readers see old or new content."""
+        with self.lock, self.db:
+            self.db.execute('DELETE FROM clips WHERE course_id = ?', (course_id,))
+            self.db.execute('DELETE FROM questions WHERE course_id = ?', (course_id,))
+            for q in questions:
+                qid = q['question_id']
+                if self.db.execute('SELECT 1 FROM questions WHERE question_id = ?', (qid,)).fetchone():
+                    qid = f'{qid}-{secrets.token_hex(3)}'
+                data = {**q, 'question_id': qid}
+                self.db.execute('INSERT INTO questions (question_id, course_id, objective_id, objective_label, '
+                                'data, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                                (qid, course_id, q['objective_id'], q.get('objective_label', ''),
+                                 json.dumps(data, ensure_ascii=False), LIVE, now()))
+            for script, record, label in clips:
+                self.db.execute('INSERT INTO clips (clip_id, course_id, topic_id, objective_id, objective_label, '
+                                'variant_id, script, record, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                                (secrets.token_hex(8), course_id, script['topic_id'], script['objective_id'], label,
+                                 script['variant_id'], json.dumps(script, ensure_ascii=False),
+                                 json.dumps(record, ensure_ascii=False), LIVE, now()))
+
     def add_clip(self, course_id, script, record, label):
         clip_id = secrets.token_hex(8)
         self.x('INSERT INTO clips (clip_id, course_id, topic_id, objective_id, objective_label, variant_id, script, '
