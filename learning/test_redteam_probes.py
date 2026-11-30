@@ -36,8 +36,11 @@ class FailedRegenerate(Platform):
         self.worker.run_next()
         view = self.view(course['course_id'])
         self.assertEqual(view['job']['status'], 'done')
-        self.assertEqual(len(view['clips']), 1)
+        self.assertEqual(len(view['clips']), 2)
+        self.assertEqual(len(view['draft']['clips']), 1)
         self.assertEqual(len(view['job']['report']['skipped']), 1)
+        self.assertEqual(call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", {}, AUTH)[0], 200)
+        self.assertEqual(len(self.view(course['course_id'])['clips']), 1)
 
 
 class MalformedAttempts(unittest.TestCase):
@@ -127,3 +130,27 @@ class DraftPublication(Platform):
         path, query = url.split('?', 1)
         self.assertEqual(call(self.app, 'GET', path)[0], 404)
         self.assertEqual(call(self.app, 'GET', path, headers={'X-Preview': query.split('=', 1)[1]})[0], 200)
+
+
+class AccessAndErrors(Platform):
+    def test_repeated_bad_teacher_passwords_are_throttled(self):
+        for _ in range(5):
+            self.assertEqual(call(self.app, 'GET', '/teacher/courses', headers={'Authorization': 'Bearer wrong'})[0], 401)
+        self.assertEqual(call(self.app, 'GET', '/teacher/courses', headers={'Authorization': 'Bearer wrong'})[0], 429)
+
+    def test_delete_requires_matching_course_in_path(self):
+        own = self.generated()
+        other = self.new_course('Other')
+        clip = self.view(own['course_id'])['clips'][0]['clip_id']
+        path = f"/teacher/courses/{other['course_id']}/clips/{clip}"
+        self.assertEqual(call(self.app, 'DELETE', path, headers=AUTH)[0], 404)
+        self.assertEqual(len(self.view(own['course_id'])['clips']), 2)
+        self.assertEqual(call(self.app, 'DELETE', f'/teacher/clips/{clip}', headers=AUTH)[0], 404)
+        self.assertEqual(call(self.app, 'DELETE', f"/teacher/courses/{own['course_id']}/clips/{clip}", headers=AUTH)[0], 200)
+
+    def test_unexpected_failure_returns_json_error(self):
+        self.store.courses = lambda: (_ for _ in ()).throw(RuntimeError('private provider text'))
+        status, headers, body = call(self.app, 'GET', '/teacher/courses', headers=AUTH)
+        self.assertEqual(status, 500)
+        self.assertIn('application/json', headers['Content-Type'])
+        self.assertNotIn('private provider text', str(body))
