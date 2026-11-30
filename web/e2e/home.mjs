@@ -33,7 +33,7 @@ const fill = async (id, value) => {
 }
 const open = async () => {
   await page.goto(`${APP}/home.html`, { waitUntil: 'networkidle0' })
-  await page.evaluate(() => localStorage.clear())
+  await page.evaluate(() => { localStorage.clear(); sessionStorage.clear() })
   await page.reload({ waitUntil: 'networkidle0' })
 }
 
@@ -59,12 +59,14 @@ await fill('teacher-password', 'nope')
 await page.click('#sign-in')
 await waitText('That password isn’t right')
 assert.equal(await page.evaluate(() => localStorage.getItem('clipcademy-teacher-token')), null)
+assert.equal(await page.evaluate(() => sessionStorage.getItem('clipcademy-teacher-token')), null)
 
 // Right password: teacher page, already signed in.
 await fill('teacher-password', 'right-password')
 await Promise.all([page.waitForNavigation(), page.click('#sign-in')])
 assert.match(page.url(), /\/teach\.html$/)
-assert.equal(await page.evaluate(() => localStorage.getItem('clipcademy-teacher-token')), 'right-password')
+assert.equal(await page.evaluate(() => localStorage.getItem('clipcademy-teacher-token')), null)
+assert.equal(await page.evaluate(() => sessionStorage.getItem('clipcademy-teacher-token')), 'right-password')
 
 await browser.close()
 console.log('home: all checks passed')
