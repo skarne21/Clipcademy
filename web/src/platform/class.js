@@ -16,11 +16,12 @@ const progressKey = () => `clipcademy-class-progress-${course.join_code}-${cours
 const openKey = () => `clipcademy-class-open-${course.join_code}-${course.version ?? 0}`
 const sessionKey = () => `clipcademy-class-session-${course.join_code}-${course.version ?? 0}`
 const save = () => remember.set(progressKey(), JSON.stringify(saved))
-const fresh = () => ({ step: 'clips', clip: 0, remediation_state: {}, last_result: null })
+const fresh = () => ({ step: 'question', clip: 0, remediation_state: {}, last_result: null })
 const progress = (obj) => (saved[obj.objective_id] ??= fresh())
 const status = (obj) => {
   const p = saved[obj.objective_id]
-  return p?.remediation_state?.objective_status ?? (p && (p.step !== 'clips' || p.clip > 0) ? 'in_progress' : null)
+  return p?.remediation_state?.objective_status ??
+    (p && (p.last_result || (p.step === 'clips' && p.clip > 0)) ? 'in_progress' : null)
 }
 const STATUS_TEXT = { in_progress: 'In progress', complete: 'Complete', needs_review: 'Needs review' }
 
@@ -66,7 +67,7 @@ function homeScreen() {
     h('p', { class: 'eyebrow' }, `Class ${course.join_code}`),
     h('h1', {}, course.title),
     list.length
-      ? [h('p', { class: 'lede' }, 'Pick a topic. Watch the short clips, then answer from memory.'),
+      ? [h('p', { class: 'lede' }, 'Pick a topic. Try a question from memory first, then review an explanation if you need it.'),
         h('ul', { class: 'cards' }, list.map((obj, i) =>
           h('li', {}, h('button', { type: 'button', class: 'card-button', onclick: () => open(i) },
             h('span', { class: 'row-title' }, obj.label),
@@ -132,6 +133,7 @@ function questionScreen(oi) {
   const q = obj.questions.find((x) => x.question_id === qid) ?? obj.retries?.[qid]
   if (!q) return restart(oi) // the teacher deleted it since; start the topic again
   let picked = null
+  let confidence = null
   const submit = h('button', { type: 'button', class: 'primary', disabled: true }, 'Check answer')
   const error = h('div', { 'aria-live': 'polite' })
   const choices = q.choices.map((c) => h('button', {
@@ -139,9 +141,17 @@ function questionScreen(oi) {
     onclick: (e) => {
       picked = c.choice_id
       choices.forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget)))
-      submit.disabled = false
+      submit.disabled = !confidence
     },
   }, h('span', { class: 'letter' }, c.choice_id), h('span', {}, c.text)))
+  const confidenceChoices = ['sure', 'unsure', 'guessed'].map((value) => h('button', {
+    type: 'button', class: 'confidence-button', 'aria-pressed': 'false',
+    onclick: (e) => {
+      confidence = value
+      confidenceChoices.forEach((b) => b.setAttribute('aria-pressed', String(b === e.currentTarget)))
+      submit.disabled = !picked
+    },
+  }, { sure: 'Sure', unsure: 'Unsure', guessed: 'Guessed' }[value]))
   // One attempt ID per submission, so a re-sent request (flaky network) is graded once.
   const attemptId = crypto.randomUUID()
   submit.addEventListener('click', async () => {
@@ -151,9 +161,10 @@ function questionScreen(oi) {
       const result = await api('POST', `/courses/${course.join_code}/attempts`, { body: {
         attempt_id: attemptId, objective_id: obj.objective_id, question_id: q.question_id,
         selected_choice_id: picked, remediation_state: p.remediation_state, version: course.version,
-        session_id: sessionId } })
+        session_id: sessionId, confidence } })
       setStep(oi, { step: 'feedback', remediation_state: result.remediation_state,
-        last_result: { ...result, answer: `${picked}. ${q.choices.find((c) => c.choice_id === picked).text}` } })
+        last_result: { ...result, confidence,
+          answer: `${picked}. ${q.choices.find((c) => c.choice_id === picked).text}` } })
     } catch (err) {
       error.replaceChildren(h('p', { class: 'error-text', role: 'alert' }, `Couldn't check your answer. ${err.message}`),
         err.status === 409 && err.message.includes('class was updated')
@@ -167,7 +178,12 @@ function questionScreen(oi) {
     h('p', { class: 'eyebrow' }, obj.questions.some((x) => x.question_id === qid) ? obj.label : `${obj.label} · new question`),
     h('h1', { class: 'prompt' }, q.prompt),
     h('div', { class: 'choices', role: 'group', 'aria-label': 'Choices' }, choices),
-    error, h('div', { class: 'bar' }, submit))
+    h('fieldset', { class: 'confidence-field' },
+      h('legend', {}, 'How sure are you?'),
+      h('div', { class: 'confidence-options', role: 'group', 'aria-label': 'Answer confidence' }, confidenceChoices)),
+    error,
+    h('p', {}, h('button', { type: 'button', class: 'link', onclick: () => setStep(oi, { step: 'clips', clip: 0 }) }, 'Review lesson clips')),
+    h('div', { class: 'bar' }, submit))
 }
 
 function feedbackScreen(oi) {
@@ -182,7 +198,8 @@ function feedbackScreen(oi) {
     back(),
     h('h1', { class: r.correct ? 'verdict ok' : 'verdict no' }, r.correct ? 'Correct' : 'Not quite'),
     h('p', { class: 'note' }, `Your answer: ${r.answer}`),
-    h('p', {}, r.feedback),
+    h('h2', {}, r.correct ? 'Why this is correct' : 'Why that answer doesn’t fit'),
+    h('p', { class: 'feedback-explanation' }, r.feedback),
     h('div', { class: 'bar' }, h('button', { type: 'button', class: 'primary', onclick: next }, label)))
 }
 

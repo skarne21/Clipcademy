@@ -315,6 +315,42 @@ body.teach #app {
   opacity: 1;
 }
 
+.confidence-field {
+  border: 0;
+  margin: 0 0 1rem;
+  padding: 0;
+}
+
+.confidence-field legend {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+.confidence-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.confidence-button {
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.confidence-button[aria-pressed='true'] {
+  border: 2px solid var(--accent);
+  background: var(--sunken);
+}
+
+.feedback-explanation {
+  max-width: 44rem;
+}
+
 .verdict {
   font-weight: 700;
   margin-bottom: 0.25rem;

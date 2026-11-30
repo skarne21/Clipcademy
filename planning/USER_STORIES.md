@@ -743,6 +743,23 @@ Acceptance criteria:
 
 Evidence: learning/test_biology_class.py; live check on localhost
 
+### US-55: Recall first, confidence, and explanatory feedback
+
+> As a student, I want to try a course question before watching the lesson, record how sure I was, and understand why my answer was or was not correct, so that I can practise recalling the idea and notice when I am guessing.
+
+Requirement R1 · Hypotheses H2 · Owner Member 3 · Status **built** · GitHub issue [#96](https://github.com/skarne21/Clipcademy/issues/96)
+
+Acceptance criteria:
+
+1. A fresh objective opens on its first required question before any intro clip.
+2. Intro clips remain available from the question screen and return the student to the same question.
+3. The student selects Sure, Unsure, or Guessed before checking; confidence is submitted with the attempt and survives refresh.
+4. The course API returns structured JSON 400 for missing or unsupported confidence; BIO101 legacy grading remains compatible.
+5. Feedback shows the selected answer and explains why it is correct or why it does not fit.
+6. Wrong answers still play the mapped follow-up and lead to a fresh retry; progress resumes at the saved step.
+
+Evidence: `learning/test_course_loop.py`; `web/e2e/class-loop.mjs`; `npm run build`
+
 ## 3. Coverage of planned Alpha functionality
 
 | Alpha functionality (Team_Spec, notes.md) | Stories |
@@ -774,5 +791,6 @@ Evidence: learning/test_biology_class.py; live check on localhost
 | Topic breakdown on the teacher page | US-47 |
 | Home page: class code or teacher sign-in | US-48 |
 | Biology lessons under class code BIO101 | US-49 |
+| Recall-first course flow, confidence and explanatory feedback | US-55 |
 
-Totals: 8 requirements, 49 user stories (47 built, 1 in progress, 1 proposed), 175 acceptance criteria. One GitHub issue per story, labelled `user-story`, its area, its status, and its requirement.
+Totals: 8 requirements, 50 user stories (48 built, 1 in progress, 1 proposed), 181 acceptance criteria. One GitHub issue per story, labelled `user-story`, its area, its status, and its requirement.

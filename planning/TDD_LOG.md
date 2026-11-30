@@ -147,3 +147,20 @@ node e2e/home.mjs                        # home page: class code and teacher sig
 On native Windows, 5 tests that look up the 35 biology clips by fingerprint fail (`video/test_jobs.py` ×3,
 `video/test_integration.py` ×1, `test_isolation.py` ×1) because of the path sort order described under US-38. They pass
 in the Docker image.
+
+## US-55 (#96): recall-first course flow, confidence and explanatory feedback
+
+The test-only red commit is `7769a54` (`test(US-55): cover recall-first flow and confidence`). Against the prior
+implementation:
+
+- The confidence API test failed as expected: missing confidence returned 200 instead of the required 400.
+- The browser test failed as expected: a new objective stayed on the intro clip instead of opening the question.
+
+The implementation then passed these green checks:
+
+- `python -m unittest discover -s learning -p 'test_*.py' -q`: 119 tests passed.
+- `node e2e/class-loop.mjs`: passed, including post-refresh confidence persistence and returning to the same question
+  after reviewing clips.
+- `npm run build` and `node --check e2e/class-loop.mjs`: passed.
+
+Green implementation commit: pending commit creation. Record the exact commit ID here in the follow-up evidence commit.

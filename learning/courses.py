@@ -589,6 +589,8 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
         body = read_json(environ)
         if body.get('version') != store.course_version(course['course_id']):
             raise HttpError(409, 'course_version', 'this class was updated; reload it to start the new version')
+        if not isinstance(body.get('confidence'), str) or body['confidence'] not in {'sure', 'unsure', 'guessed'}:
+            raise HttpError(400, 'confidence', 'must be sure, unsure, or guessed')
         session_id = body.get('session_id')
         if not grading.is_uuid(session_id):
             raise HttpError(400, 'session_id', 'must be a UUID for this browser session')

@@ -425,6 +425,16 @@ STORIES = [
       'Clips play from the rendered biology files at `/media/`, with no review gate (the study app keeps its gate).',
       'The participant-code study app and its data are unchanged.'],
      'learning/test_biology_class.py; live check on localhost'),
+    ('US-55', 'Recall first, confidence, and explanatory feedback', 'student',
+     'to try a course question before watching the lesson, record how sure I was, and understand why my answer was or was not correct',
+     'I can practise recalling the idea and notice when I am guessing', 'R1', ['H2'], 'student', 'Member 3', 'built',
+     ['A fresh objective opens on its first required question before any intro clip.',
+      'Intro clips remain available from the question screen and return me to the same question.',
+      'I select Sure, Unsure, or Guessed before checking; confidence is submitted with the attempt and survives refresh.',
+      'The course API returns structured JSON 400 for missing or unsupported confidence; BIO101 legacy grading remains compatible.',
+      'Feedback shows my selected answer and explains why it is correct or why it does not fit.',
+      'Wrong answers still play the mapped follow-up and lead to a fresh retry; progress resumes at the saved step.'],
+     'learning/test_course_loop.py; web/e2e/class-loop.mjs; npm run build'),
 ]
 
 AREA_LABELS = {'student': 'area: student app', 'ai': 'area: AI', 'content': 'area: content & video',
@@ -515,6 +525,7 @@ def markdown():
         ('Topic breakdown on the teacher page', 'US-47'),
         ('Home page: class code or teacher sign-in', 'US-48'),
         ('Biology lessons under class code BIO101', 'US-49'),
+        ('Recall-first course flow, confidence and explanatory feedback', 'US-55'),
     ]
     out += [f'| {a} | {b} |' for a, b in coverage]
     covered = {x.strip() for _, b in coverage for x in b.split(',')}
