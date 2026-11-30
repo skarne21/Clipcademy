@@ -163,4 +163,4 @@ The implementation then passed these green checks:
   after reviewing clips.
 - `npm run build` and `node --check e2e/class-loop.mjs`: passed.
 
-Green implementation commit: pending commit creation. Record the exact commit ID here in the follow-up evidence commit.
+Green implementation commit: `531e0d6` (`feat(US-55): ship recall-first course flow`).
