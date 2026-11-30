@@ -6,6 +6,7 @@ Gemini clip scripts (video/course/generate.py) → Gemini quiz questions (video/
 written to the job row, so the teacher page can show them. A failing job never crashes the server.
 """
 import json
+import logging
 import sys
 import threading
 import traceback
@@ -17,6 +18,8 @@ sys.path.insert(0, str(COURSE_CODE))
 
 from courses import now  # noqa: E402
 
+LOG = logging.getLogger(__name__)
+
 
 class RealPipeline:
     """Gemini + ElevenLabs + Remotion. The keys come from the environment or video/.env."""
@@ -24,6 +27,11 @@ class RealPipeline:
     def __init__(self, env=None, env_file=None):
         self.env, self.env_file = env, env_file
         self._client = None
+        self.job_id = None
+
+    def start_job(self, job_id):
+        self.job_id = job_id
+        self._client = None  # A fresh provider budget for every queued course job.
 
     def client(self):
         import gemini
@@ -31,7 +39,7 @@ class RealPipeline:
             kwargs = {'env': self.env} if self.env is not None else {}
             if self.env_file is not None:
                 kwargs['env_file'] = self.env_file
-            self._client = gemini.Gemini(gemini.load_key(**kwargs))
+            self._client = gemini.Gemini(gemini.load_key(**kwargs), job_id=self.job_id)
         return self._client
 
     def generate(self, course_id, title, materials, courses_root, progress=None):
@@ -45,6 +53,7 @@ class RealPipeline:
 
     def render(self, script, courses_root):
         import render_course
+        LOG.info('render_call job=%s variant=%s', self.job_id or '-', script.get('variant_id'))
         return render_course.render(script, root=courses_root)
 
 
@@ -97,6 +106,8 @@ class Worker:
         stage = lambda text: self.store.update_job(jid, stage=text)  # noqa: E731
         self.store.update_job(jid, status='running', stage='Starting')
         try:
+            if hasattr(self.pipeline, 'start_job'):
+                self.pipeline.start_job(jid)
             course = self.store.course(cid)
             uploads = sorted((self.root / cid / 'uploads').glob('*'))
             if not uploads:

@@ -12,6 +12,7 @@ import re
 import secrets
 import sqlite3
 import threading
+from collections import OrderedDict
 from datetime import datetime, timezone
 from http import HTTPStatus
 from pathlib import Path
@@ -21,6 +22,7 @@ import grading
 
 HERE = Path(__file__).resolve().parent
 MAX_UPLOAD = 18 * 1024 * 1024
+MAX_TOTAL_UPLOAD = 14 * 1024 * 1024  # Base64 encoding leaves room below Gemini's request limit.
 MAX_JSON = 64 * 1024
 SUPPORTED = {'.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/markdown'}
 CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
@@ -49,6 +51,25 @@ class HttpError(Exception):
     def __init__(self, status, field, message):
         super().__init__(message)
         self.status, self.field, self.message = status, field, message
+
+
+class AttemptCache(OrderedDict):
+    """Bound course attempt idempotency data to a recent-use window."""
+
+    def __init__(self, max_size=10_000):
+        super().__init__()
+        self.max_size = max_size
+
+    def __getitem__(self, key):
+        value = super().__getitem__(key)
+        self.move_to_end(key)
+        return value
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+        self.move_to_end(key)
+        if len(self) > self.max_size:
+            self.popitem(last=False)
 
 
 def handles(path):
@@ -348,7 +369,7 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
     courses_root = data_dir / 'courses'
     # ponytail: attempt results kept in memory only to answer a re-sent attempt the same way; lost on restart, which
     # just means a re-send after a restart is graded again. Persist them if that ever matters.
-    attempts = {}
+    attempts = AttemptCache()
 
     def read_json(environ):
         try:
@@ -402,8 +423,11 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
 
     def generate(course_id):
         course = course_or_404(course_id)
-        if not store.materials(course['course_id']):
+        materials = store.materials(course['course_id'])
+        if not materials:
             raise HttpError(400, 'materials', 'upload at least one file first')
+        if sum(item['size'] or 0 for item in materials) > MAX_TOTAL_UPLOAD:
+            raise HttpError(413, 'materials', 'the combined uploads are too large; use under 14 MB total')
         job = store.create_job(course['course_id'])
         if worker is not None:
             worker.submit(job['job_id'])
