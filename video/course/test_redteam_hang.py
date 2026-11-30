@@ -1,0 +1,53 @@
+"""US-26/#66 and US-46/#86: provider failure must release dependent clips."""
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+import fixtures
+
+
+def probe():
+    import generate
+
+    class FailingGemini:
+        def generate_json(self, parts, system=None, temperature=None):
+            prompt = '\n'.join(p.get('text', '') for p in parts)
+            if 'Break the attached material' in prompt:
+                return fixtures.breakdown_with_misconceptions()
+            variant = prompt.split('- variant_id: ', 1)[1].splitlines()[0]
+            if variant == 'demand_down_followup':
+                raise RuntimeError('Gemini HTTP 429')
+            replies = {'intro_1': fixtures.CLIP, 'intro_2': fixtures.last_intro_clip(),
+                       **{c['variant_id']: c for c in fixtures.followup_clips()}}
+            return replies[variant]
+
+    with tempfile.TemporaryDirectory() as temp:
+        source = Path(temp) / 'notes.txt'
+        source.write_text(fixtures.MATERIAL_TEXT, encoding='utf-8')
+        result = generate.generate('econ101', [source], client=FailingGemini(),
+                                   root=Path(temp) / 'courses', workers=4)
+        assert any(s.get('variant_id') == 'demand_down_followup' for s in result['skipped']), result
+        assert len(result['written']) > 0, result
+
+
+class FailedGeminiCall(unittest.TestCase):
+    def test_429_finishes_without_blocking_other_clips(self):
+        try:
+            run = subprocess.run([sys.executable, __file__, 'probe'], capture_output=True,
+                                 text=True, timeout=8)
+        except subprocess.TimeoutExpired:
+            self.fail('a failed v1 Gemini call left its v2 clip waiting forever')
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+
+if __name__ == '__main__':
+    if len(sys.argv) > 1 and sys.argv[1] == 'probe':
+        probe()
+    else:
+        unittest.main()
