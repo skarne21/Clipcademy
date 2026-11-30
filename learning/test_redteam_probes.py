@@ -131,6 +131,19 @@ class DraftPublication(Platform):
         self.assertEqual(call(self.app, 'GET', path)[0], 404)
         self.assertEqual(call(self.app, 'GET', path, headers={'X-Preview': query.split('=', 1)[1]})[0], 200)
 
+    def test_old_student_session_gets_class_updated_error(self):
+        course = self.make_draft()
+        self.publish(course)
+        first = call(self.app, 'GET', f"/courses/{course['join_code']}")[2]
+        call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
+        self.worker.run_next()
+        self.publish(course)
+        second = call(self.app, 'GET', f"/courses/{course['join_code']}")[2]
+        self.assertGreater(second['version'], first['version'])
+        status, _, body = call(self.app, 'POST', f"/courses/{course['join_code']}/attempts",
+                               {'version': first['version']})
+        self.assertEqual((status, body['error']['field']), (409, 'course_version'))
+
 
 class AccessAndErrors(Platform):
     def test_repeated_bad_teacher_passwords_are_throttled(self):
