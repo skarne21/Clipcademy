@@ -59,6 +59,9 @@ class RealPipeline:
 
 def _message(err):
     text = str(err).strip() or type(err).__name__
+    if 'API key' not in text and ('ElevenLabs' in text or 'Gemini' in text):
+        provider = 'ElevenLabs' if 'ElevenLabs' in text else 'Gemini'
+        return f'{provider} service request failed; check the server log and try again.'
     return text if len(text) < 600 else text[:600] + '…'
 
 

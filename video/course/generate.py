@@ -265,7 +265,7 @@ def generate(course, materials, client=None, root=COURSES, title=None, max_objec
                 clip = _normalize(reply, course, obj, plan)
                 errors = templates.validate(clip)
         except Exception as err:
-            errors = [f'{type(err).__name__}: {str(err)[:200]}']
+            errors = [f'{type(err).__name__}: Gemini clip generation failed']
         finally:
             with lock:
                 results[key] = (clip, errors)

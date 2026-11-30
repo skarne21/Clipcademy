@@ -8,11 +8,13 @@ import { api, h, mount, remember } from './dom.js'
 const app = document.getElementById('app')
 const KEY = 'clipcademy-class-code'
 let course = null
+let sessionId = null
 let saved = {} // objective_id -> { step, clip, remediation_state, last_result }
 
 const codeFromHash = () => (location.hash.match(/^#\/?([A-Za-z0-9]{6})\b/) ?? [])[1]
 const progressKey = () => `clipcademy-class-progress-${course.join_code}-${course.version ?? 0}`
 const openKey = () => `clipcademy-class-open-${course.join_code}-${course.version ?? 0}`
+const sessionKey = () => `clipcademy-class-session-${course.join_code}-${course.version ?? 0}`
 const save = () => remember.set(progressKey(), JSON.stringify(saved))
 const fresh = () => ({ step: 'clips', clip: 0, remediation_state: {}, last_result: null })
 const progress = (obj) => (saved[obj.objective_id] ??= fresh())
@@ -46,6 +48,8 @@ async function load(code) {
   mount(app, h('p', { class: 'note' }, 'Loading your class…'))
   try {
     course = await api('GET', `/courses/${code}`)
+    sessionId = remember.get(sessionKey()) ?? crypto.randomUUID()
+    remember.set(sessionKey(), sessionId)
     remember.set(KEY, course.join_code)
     try { saved = JSON.parse(remember.get(progressKey()) ?? '{}') ?? {} } catch { saved = {} }
     const reopen = course.objectives.findIndex((o) => o.objective_id === remember.get(openKey()))
@@ -146,7 +150,8 @@ function questionScreen(oi) {
     try {
       const result = await api('POST', `/courses/${course.join_code}/attempts`, { body: {
         attempt_id: attemptId, objective_id: obj.objective_id, question_id: q.question_id,
-        selected_choice_id: picked, remediation_state: p.remediation_state, version: course.version } })
+        selected_choice_id: picked, remediation_state: p.remediation_state, version: course.version,
+        session_id: sessionId } })
       setStep(oi, { step: 'feedback', remediation_state: result.remediation_state,
         last_result: { ...result, answer: `${picked}. ${q.choices.find((c) => c.choice_id === picked).text}` } })
     } catch (err) {

@@ -4,6 +4,7 @@ Teacher routes need `Authorization: Bearer <CLIPCADEMY_TEACHER_TOKEN>`. Everythi
 SQLite file and one folder per course under the data directory (a mounted disk in production).
 """
 import hmac
+import copy
 import importlib.util
 import json
 import logging
@@ -110,6 +111,9 @@ class CourseStore:
                 CREATE TABLE IF NOT EXISTS course_reviews (course_id TEXT NOT NULL, version INTEGER NOT NULL,
                     reviewer TEXT NOT NULL, checks TEXT NOT NULL, reviewed_at TEXT NOT NULL,
                     PRIMARY KEY (course_id, version));
+                CREATE TABLE IF NOT EXISTS course_progress (course_id TEXT NOT NULL, version INTEGER NOT NULL,
+                    session_id TEXT NOT NULL, objective_id TEXT NOT NULL, state TEXT NOT NULL,
+                    updated_at TEXT NOT NULL, PRIMARY KEY (course_id, version, session_id, objective_id));
             """)
 
     def q(self, sql, args=()):
@@ -218,6 +222,7 @@ class CourseStore:
                 version = self.db.execute('SELECT version FROM course_versions WHERE course_id = ?', (course_id,)).fetchone()[0]
                 self.db.execute('INSERT INTO course_reviews VALUES (?, ?, ?, ?, ?)',
                                 (course_id, version, reviewer, json.dumps(checks), now()))
+                self.db.execute('DELETE FROM course_progress WHERE course_id = ?', (course_id,))
 
     def course_version(self, course_id):
         rows = self.q('SELECT version FROM course_versions WHERE course_id = ?', (course_id,))
@@ -227,6 +232,16 @@ class CourseStore:
         rows = self.q('SELECT reviewer, checks, reviewed_at, version FROM course_reviews '
                       'WHERE course_id = ? ORDER BY version DESC LIMIT 1', (course_id,))
         return {**rows[0], 'checks': json.loads(rows[0]['checks'])} if rows else None
+
+    def progress(self, course_id, version, session_id, objective_id):
+        rows = self.q('SELECT state FROM course_progress WHERE course_id = ? AND version = ? '
+                      'AND session_id = ? AND objective_id = ?',
+                      (course_id, version, session_id, objective_id))
+        return json.loads(rows[0]['state']) if rows else {}
+
+    def save_progress(self, course_id, version, session_id, objective_id, state):
+        self.x('INSERT OR REPLACE INTO course_progress VALUES (?, ?, ?, ?, ?, ?)',
+               (course_id, version, session_id, objective_id, json.dumps(state), now()))
 
     def set_draft(self, course_id, questions, clips):
         content = json.dumps({'questions': questions, 'clips': clips}, ensure_ascii=False)
@@ -423,6 +438,8 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
     # ponytail: attempt results kept in memory only to answer a re-sent attempt the same way; lost on restart, which
     # just means a re-send after a restart is graded again. Persist them if that ever matters.
     attempts = AttemptCache()
+    course_attempts = AttemptCache()
+    course_attempt_lock = threading.RLock()
     failed_auth, auth_lock = {}, threading.Lock()
 
     def read_json(environ):
@@ -572,14 +589,29 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
         body = read_json(environ)
         if body.get('version') != store.course_version(course['course_id']):
             raise HttpError(409, 'course_version', 'this class was updated; reload it to start the new version')
+        session_id = body.get('session_id')
+        if not grading.is_uuid(session_id):
+            raise HttpError(400, 'session_id', 'must be a UUID for this browser session')
         found = lesson(store, course['course_id'], str(body.get('objective_id') or ''))
         if not found:
             raise HttpError(400, 'objective_id', 'unknown objective in this class')
         packet, key, questions = found
-        try:
-            result = grading.grade(body, attempts, {packet['objective_id']: packet}, key, questions)
-        except grading.GradingError as e:
-            raise HttpError(e.status, e.field, e.message)
+        with course_attempt_lock:
+            attempt_id = body.get('attempt_id')
+            if grading.is_uuid(attempt_id) and attempt_id in course_attempts:
+                seen_body, result = course_attempts[attempt_id]
+                if seen_body != body:
+                    raise HttpError(409, 'attempt_id', 'already used for a different submission')
+                return 200, copy.deepcopy(result)
+            state = store.progress(course['course_id'], body['version'], session_id, packet['objective_id'])
+            try:
+                result = grading.grade({**body, 'remediation_state': state}, {},
+                                       {packet['objective_id']: packet}, key, questions)
+            except grading.GradingError as e:
+                raise HttpError(e.status, e.field, e.message)
+            store.save_progress(course['course_id'], body['version'], session_id, packet['objective_id'],
+                                result['remediation_state'])
+            course_attempts[attempt_id] = (copy.deepcopy(body), copy.deepcopy(result))
         return 200, result
 
     def serve_media(environ, start_response, path):
