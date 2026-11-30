@@ -177,3 +177,14 @@ class AccessAndErrors(Platform):
         self.assertEqual(status, 500)
         self.assertIn('application/json', headers['Content-Type'])
         self.assertNotIn('private provider text', str(body))
+
+    def test_provider_response_body_is_not_shown_in_job_report(self):
+        course = self.new_course()
+        self.upload(course['course_id'])
+        self.pipeline.render = lambda script, root: (_ for _ in ()).throw(
+            RuntimeError('ElevenLabs POST /text-to-speech failed (503): private provider text'))
+        call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
+        self.worker.run_next()
+        job = self.view(course['course_id'])['job']
+        self.assertEqual(job['status'], 'failed')
+        self.assertNotIn('private provider text', str(job))
