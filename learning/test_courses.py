@@ -22,6 +22,7 @@ import fixtures  # noqa: E402  (video/course/fixtures.py)
 
 TOKEN = 'teacher-secret'
 AUTH = {'Authorization': f'Bearer {TOKEN}'}
+REVIEW = {'reviewer': 'Test Teacher', 'checks': {'clips': True, 'questions': True, 'sources': True}}
 
 
 def call(app, method, path, body=None, headers=None, raw=None, length=None):
@@ -117,6 +118,8 @@ class Platform(unittest.TestCase):
         status, _, job = call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
         self.assertEqual(status, 202, job)
         self.worker.run_next()
+        status, _, body = call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", REVIEW, AUTH)
+        self.assertEqual(status, 200, body)
         return course
 
     def view(self, course_id):
@@ -200,7 +203,7 @@ class Jobs(Platform):
         self.assertEqual(call(self.app, 'POST', path, {}, AUTH)[0], 409)
 
     def test_job_makes_clips_and_questions_live_for_the_class(self):
-        # US-44: no review step. Everything generated is live as soon as the job finishes.
+        # The helper publishes the generated draft before checking the student-visible class.
         course = self.generated()
         view = self.view(course['course_id'])
         self.assertEqual(view['job']['status'], 'done')
@@ -208,7 +211,7 @@ class Jobs(Platform):
         self.assertTrue(all(c['video_url'].startswith(f"/course-media/{course['course_id']}/") for c in view['clips']))
         for item in view['clips'] + view['questions']:
             self.assertFalse({'status', 'note', 'preview_url'} & set(item), item)
-        self.assertNotIn('review', view['job']['message'])
+        self.assertIn('review', view['job']['message'])
         self.assertEqual(len(view['questions']), 1)
         self.assertEqual(view['questions'][0]['correct_choice_id'], 'A')  # teachers see the answer
 
@@ -248,6 +251,8 @@ class Jobs(Platform):
         before = {c['clip_id'] for c in self.view(course['course_id'])['clips']}
         call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
         self.worker.run_next()
+        self.assertEqual(before, {c['clip_id'] for c in self.view(course['course_id'])['clips']})
+        call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", REVIEW, AUTH)
         view = self.view(course['course_id'])
         self.assertEqual(len(view['clips']), 2)
         self.assertFalse(before & {c['clip_id'] for c in view['clips']})
@@ -288,8 +293,8 @@ class Delete(Platform):
         course = self.generated()
         view = self.view(course['course_id'])
         clip, question = view['clips'][0], view['questions'][0]
-        self.assertEqual(call(self.app, 'DELETE', f"/teacher/clips/{clip['clip_id']}", headers=AUTH)[0], 200)
-        self.assertEqual(call(self.app, 'DELETE', f"/teacher/questions/{question['question_id']}", headers=AUTH)[0], 200)
+        self.assertEqual(call(self.app, 'DELETE', f"/teacher/courses/{course['course_id']}/clips/{clip['clip_id']}", headers=AUTH)[0], 200)
+        self.assertEqual(call(self.app, 'DELETE', f"/teacher/courses/{course['course_id']}/questions/{question['question_id']}", headers=AUTH)[0], 200)
         view = self.view(course['course_id'])
         self.assertNotIn(clip['clip_id'], [c['clip_id'] for c in view['clips']])
         self.assertEqual(view['questions'], [])
@@ -300,8 +305,8 @@ class Delete(Platform):
     def test_unknown_item_and_missing_password(self):
         course = self.generated()
         clip = self.view(course['course_id'])['clips'][0]['clip_id']
-        self.assertEqual(call(self.app, 'DELETE', '/teacher/clips/nope', headers=AUTH)[0], 404)
-        self.assertEqual(call(self.app, 'DELETE', f'/teacher/clips/{clip}')[0], 401)
+        self.assertEqual(call(self.app, 'DELETE', f"/teacher/courses/{course['course_id']}/clips/nope", headers=AUTH)[0], 404)
+        self.assertEqual(call(self.app, 'DELETE', f"/teacher/courses/{course['course_id']}/clips/{clip}")[0], 401)
 
     def test_review_endpoint_is_gone(self):
         course = self.generated()

@@ -5,6 +5,8 @@ from test_courses import Platform, call, AUTH
 from test_grading import attempt
 from grading import GradingError, grade
 
+REVIEW = {'reviewer': 'Test Teacher', 'checks': {'clips': True, 'questions': True, 'sources': True}}
+
 
 class FailedRegenerate(Platform):
     def test_failed_render_keeps_the_old_student_class(self):
@@ -39,7 +41,7 @@ class FailedRegenerate(Platform):
         self.assertEqual(len(view['clips']), 2)
         self.assertEqual(len(view['draft']['clips']), 1)
         self.assertEqual(len(view['job']['report']['skipped']), 1)
-        self.assertEqual(call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", {}, AUTH)[0], 200)
+        self.assertEqual(call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", REVIEW, AUTH)[0], 200)
         self.assertEqual(len(self.view(course['course_id'])['clips']), 1)
 
 
@@ -100,7 +102,15 @@ class DraftPublication(Platform):
         return course
 
     def publish(self, course):
-        return call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", {}, AUTH)
+        return call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", REVIEW, AUTH)
+
+    def test_publish_requires_named_reviewer_and_checked_sources(self):
+        course = self.make_draft()
+        path = f"/teacher/courses/{course['course_id']}/publish"
+        self.assertEqual(call(self.app, 'POST', path, {}, AUTH)[0], 400)
+        self.assertEqual(call(self.app, 'POST', path, {**REVIEW, 'checks': {**REVIEW['checks'], 'sources': False}}, AUTH)[0], 400)
+        self.assertEqual(self.publish(course)[0], 200)
+        self.assertEqual(self.view(course['course_id'])['review']['reviewer'], 'Test Teacher')
 
     def test_class_is_hidden_until_teacher_publishes(self):
         course = self.make_draft()
