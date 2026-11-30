@@ -1,17 +1,17 @@
-"""The course platform API (US-30, US-31, US-34, US-44): teachers create courses, upload notes and start
-generation; students join with a class code and practise.
+"""The course platform API: teachers create courses and review drafts before publishing.
 
-Teacher routes need `Authorization: Bearer <CLIPCADEMY_TEACHER_TOKEN>`. Generated clips and questions are
-live for the class as soon as the job finishes; a teacher can delete a bad one. Everything lives in one
+Teacher routes need `Authorization: Bearer <CLIPCADEMY_TEACHER_TOKEN>`. Everything lives in one
 SQLite file and one folder per course under the data directory (a mounted disk in production).
 """
 import hmac
 import importlib.util
 import json
+import logging
 import re
 import secrets
 import sqlite3
 import threading
+import time
 from collections import OrderedDict
 from datetime import datetime, timezone
 from http import HTTPStatus
@@ -31,6 +31,7 @@ MEDIA_NAME = re.compile(r'^[a-z0-9_.-]+\.(mp4|vtt)$')
 # ponytail: clips/questions keep their old status, note and preview_key columns so existing course databases still
 # open; every new row is 'live'. Drop the columns with a migration if the schema ever needs another change.
 LIVE = 'live'
+LOG = logging.getLogger(__name__)
 
 
 def _media_module():
@@ -103,6 +104,12 @@ class CourseStore:
                 CREATE TABLE IF NOT EXISTS questions (question_id TEXT PRIMARY KEY, course_id TEXT NOT NULL,
                     objective_id TEXT, objective_label TEXT, data TEXT NOT NULL, status TEXT NOT NULL, note TEXT,
                     created_at TEXT, reviewed_at TEXT);
+                CREATE TABLE IF NOT EXISTS drafts (course_id TEXT PRIMARY KEY, content TEXT NOT NULL,
+                    preview_key TEXT NOT NULL, created_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS course_versions (course_id TEXT PRIMARY KEY, version INTEGER NOT NULL);
+                CREATE TABLE IF NOT EXISTS course_reviews (course_id TEXT NOT NULL, version INTEGER NOT NULL,
+                    reviewer TEXT NOT NULL, checks TEXT NOT NULL, reviewed_at TEXT NOT NULL,
+                    PRIMARY KEY (course_id, version));
             """)
 
     def q(self, sql, args=()):
@@ -184,7 +191,7 @@ class CourseStore:
         self.x('DELETE FROM clips WHERE course_id = ?', (course_id,))
         self.x('DELETE FROM questions WHERE course_id = ?', (course_id,))
 
-    def replace_content(self, course_id, questions, clips):
+    def replace_content(self, course_id, questions, clips, clear_draft=False, reviewer=None, checks=None):
         """Publish a rendered set in one SQLite transaction; readers see old or new content."""
         with self.lock, self.db:
             self.db.execute('DELETE FROM clips WHERE course_id = ?', (course_id,))
@@ -204,6 +211,46 @@ class CourseStore:
                                 (secrets.token_hex(8), course_id, script['topic_id'], script['objective_id'], label,
                                  script['variant_id'], json.dumps(script, ensure_ascii=False),
                                  json.dumps(record, ensure_ascii=False), LIVE, now()))
+            if clear_draft:
+                self.db.execute('DELETE FROM drafts WHERE course_id = ?', (course_id,))
+                self.db.execute('INSERT INTO course_versions VALUES (?, 1) '
+                                'ON CONFLICT(course_id) DO UPDATE SET version = version + 1', (course_id,))
+                version = self.db.execute('SELECT version FROM course_versions WHERE course_id = ?', (course_id,)).fetchone()[0]
+                self.db.execute('INSERT INTO course_reviews VALUES (?, ?, ?, ?, ?)',
+                                (course_id, version, reviewer, json.dumps(checks), now()))
+
+    def course_version(self, course_id):
+        rows = self.q('SELECT version FROM course_versions WHERE course_id = ?', (course_id,))
+        return rows[0]['version'] if rows else 0
+
+    def review(self, course_id):
+        rows = self.q('SELECT reviewer, checks, reviewed_at, version FROM course_reviews '
+                      'WHERE course_id = ? ORDER BY version DESC LIMIT 1', (course_id,))
+        return {**rows[0], 'checks': json.loads(rows[0]['checks'])} if rows else None
+
+    def set_draft(self, course_id, questions, clips):
+        content = json.dumps({'questions': questions, 'clips': clips}, ensure_ascii=False)
+        self.x('INSERT OR REPLACE INTO drafts VALUES (?, ?, ?, ?)',
+               (course_id, content, secrets.token_urlsafe(24), now()))
+
+    def draft(self, course_id):
+        rows = self.q('SELECT content, preview_key, created_at FROM drafts WHERE course_id = ?', (course_id,))
+        if not rows:
+            return None
+        return {**json.loads(rows[0]['content']), 'preview_key': rows[0]['preview_key'],
+                'created_at': rows[0]['created_at']}
+
+    def publish_draft(self, course_id, reviewer, checks):
+        if not isinstance(reviewer, str) or not 1 <= len(reviewer.strip()) <= 120:
+            raise HttpError(400, 'reviewer', 'enter the name of the person who reviewed this class')
+        if not isinstance(checks, dict) or any(checks.get(item) is not True for item in ('clips', 'questions', 'sources')):
+            raise HttpError(400, 'checks', 'review every clip, question, and source quote before publishing')
+        with self.lock:
+            draft = self.draft(course_id)
+            if not draft or not draft['clips'] or not draft['questions']:
+                raise HttpError(409, 'draft', 'there is no complete draft to publish')
+            self.replace_content(course_id, draft['questions'], draft['clips'], clear_draft=True,
+                                 reviewer=reviewer.strip(), checks=checks)
 
     def add_clip(self, course_id, script, record, label):
         clip_id = secrets.token_hex(8)
@@ -227,26 +274,31 @@ class CourseStore:
     def questions(self, course_id):
         return self.q('SELECT * FROM questions WHERE course_id = ? ORDER BY created_at, rowid', (course_id,))
 
-    def delete(self, kind, item_id):
+    def delete(self, kind, item_id, course_id):
         table, key = ('clips', 'clip_id') if kind == 'clips' else ('questions', 'question_id')
-        if not self.x(f'DELETE FROM {table} WHERE {key} = ?', (item_id,)).rowcount:
+        if not self.x(f'DELETE FROM {table} WHERE {key} = ? AND course_id = ?', (item_id, course_id)).rowcount:
             raise HttpError(404, key, 'no such item')
 
-    def clip_file(self, course_id, name):
+    def clip_file(self, course_id, name, preview_key=None):
         for c in self.clips(course_id):
             record = json.loads(c['record'])
             if name in (record.get('video_file'), record.get('captions_file')):
                 return True
+        draft = self.draft(course_id)
+        if draft and preview_key and hmac.compare_digest(preview_key, draft['preview_key']):
+            return any(name in (record.get('video_file'), record.get('captions_file'))
+                       for _, record, _ in draft['clips'])
         return False
 
 
-def clip_view(row, teacher=True):
+def clip_view(row, teacher=True, preview_key=None):
     script, record = json.loads(row['script']), json.loads(row['record'])
     scene = script['scenes'][0]
     base = f"/course-media/{row['course_id']}/"
     out = {'clip_id': row['clip_id'], 'topic_id': row['topic_id'], 'objective_id': row['objective_id'],
            'variant_id': row['variant_id'], 'title': scene['title'], 'duration_seconds': record.get('duration_seconds'),
-           'video_url': base + record['video_file'], 'captions_url': base + record['captions_file'],
+           'video_url': base + record['video_file'] + (f'?preview={preview_key}' if preview_key else ''),
+           'captions_url': base + record['captions_file'] + (f'?preview={preview_key}' if preview_key else ''),
            'transcript': record.get('transcript', scene['narration'])}
     if teacher:
         out.update(template=scene['template'], kind=script.get('kind'), teaching_goal=script.get('teaching_goal'),
@@ -315,6 +367,7 @@ def topics_view(path):
     except (OSError, ValueError):
         return []
     return [{'objective_id': o.get('objective_id'), 'label': o.get('label', ''),
+             'excerpts_verified': bool(o.get('excerpts_verified')),
              'excerpts': [{'ref': e.get('ref'), 'text': e.get('text')} for e in o.get('source_excerpts') or []],
              'clips': [{'variant_id': c.get('variant_id'), 'teaching_goal': c.get('teaching_goal')} for c in o.get('clips') or []],
              'misconceptions': [{'misconception_id': m.get('misconception_id'), 'label': m.get('label')}
@@ -370,6 +423,7 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
     # ponytail: attempt results kept in memory only to answer a re-sent attempt the same way; lost on restart, which
     # just means a re-send after a restart is graded again. Persist them if that ever matters.
     attempts = AttemptCache()
+    failed_auth, auth_lock = {}, threading.Lock()
 
     def read_json(environ):
         try:
@@ -390,8 +444,17 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
         if not teacher_token:
             raise HttpError(401, 'Authorization', 'teacher pages are off: set CLIPCADEMY_TEACHER_TOKEN on the server')
         given = environ.get('HTTP_AUTHORIZATION', '')
-        if not hmac.compare_digest(given.encode(), f'Bearer {teacher_token}'.encode()):
-            raise HttpError(401, 'Authorization', 'wrong or missing teacher password')
+        address = environ.get('REMOTE_ADDR') or 'unknown'
+        with auth_lock:
+            recent = [at for at in failed_auth.get(address, []) if time.monotonic() - at < 60]
+            if hmac.compare_digest(given.encode(), f'Bearer {teacher_token}'.encode()):
+                failed_auth.pop(address, None)
+                return
+            failed_auth[address] = recent
+            if len(recent) >= 5:
+                raise HttpError(429, 'Authorization', 'too many sign-in attempts; try again in a minute')
+            recent.append(time.monotonic())
+        raise HttpError(401, 'Authorization', 'wrong or missing teacher password')
 
     def course_or_404(course_id):
         course = store.course(course_id) if COURSE_ID.match(course_id or '') else None
@@ -443,7 +506,21 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
     def teacher_course(course_id):
         course = course_or_404(course_id)
         cid = course['course_id']
+        draft = store.draft(cid)
+        draft_out = None
+        if draft:
+            preview_key = draft['preview_key']
+            draft_out = {'created_at': draft['created_at'],
+                         'clips': [clip_view({'clip_id': f'draft-{i}', 'course_id': cid, 'topic_id': script['topic_id'],
+                                              'objective_id': script['objective_id'], 'objective_label': label,
+                                              'variant_id': script['variant_id'], 'script': json.dumps(script),
+                                              'record': json.dumps(record)}, preview_key=preview_key)
+                                   for i, (script, record, label) in enumerate(draft['clips'])],
+                         'questions': [question_view({'question_id': q['question_id'], 'objective_id': q['objective_id'],
+                                                       'objective_label': q.get('objective_label', ''),
+                                                       'data': json.dumps(q)}) for q in draft['questions']]}
         return 200, {'course': course, 'share_path': f"/class.html#{course['join_code']}",
+                     'draft': draft_out, 'review': store.review(cid),
                      'materials': store.materials(cid), 'job': job_view(store.latest_job(cid)),
                      'topics': topics_view(courses_root / cid / 'breakdown.json'),
                      'clips': [clip_view(r) for r in store.clips(cid)],
@@ -456,6 +533,8 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
         if not course:
             raise HttpError(404, 'code', 'no class with that code')
         cid = course['course_id']
+        if not store.clips(cid):
+            raise HttpError(409, 'course', 'this class is not ready yet; ask your teacher to publish it')
         objectives = {}
         for row in store.clips(cid):
             obj = objectives.setdefault(row['objective_id'], {'objective_id': row['objective_id'], 'topic_id': row['topic_id'],
@@ -475,7 +554,8 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
                     obj['questions'].append(question_view(row, teacher=False))
         for obj in objectives.values():
             obj['clips'].sort(key=lambda c: variant_order(c['variant_id']))
-        return 200, {'title': course['title'], 'join_code': course['join_code'], 'objectives': list(objectives.values())}
+        return 200, {'title': course['title'], 'join_code': course['join_code'],
+                     'version': store.course_version(cid), 'objectives': list(objectives.values())}
 
     def attempt(environ, code):
         """US-42: POST /attempts as in the MVP (Member2_SPEC), for a course's objective."""
@@ -487,7 +567,11 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
         course = store.course_by_code(code or '')
         if not course:
             raise HttpError(404, 'code', 'no class with that code')
+        if not store.clips(course['course_id']):
+            raise HttpError(409, 'course', 'this class is not ready yet; ask your teacher to publish it')
         body = read_json(environ)
+        if body.get('version') != store.course_version(course['course_id']):
+            raise HttpError(409, 'course_version', 'this class was updated; reload it to start the new version')
         found = lesson(store, course['course_id'], str(body.get('objective_id') or ''))
         if not found:
             raise HttpError(400, 'objective_id', 'unknown objective in this class')
@@ -501,7 +585,10 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
     def serve_media(environ, start_response, path):
         parts = path.split('/')
         if len(parts) == 4 and COURSE_ID.match(parts[2]) and MEDIA_NAME.match(parts[3]) \
-                and store.clip_file(parts[2], parts[3]):
+                 and store.clip_file(parts[2], parts[3],
+                                     environ.get('HTTP_X_PREVIEW') or
+                                     next((v.split('=', 1)[1] for v in environ.get('QUERY_STRING', '').split('&')
+                                           if v.startswith('preview=')), None)):
             return media.serve({**environ, 'PATH_INFO': '/media/' + parts[3]}, start_response,
                                courses_root / parts[2] / 'media')
         start_response('404 Not Found', [('Content-Type', 'text/plain')])
@@ -525,9 +612,15 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
                 return upload(environ, rest[1], rest[3])
             if len(rest) == 3 and rest[0] == 'courses' and rest[2] == 'generate' and method == 'POST':
                 return generate(rest[1])
-            if len(rest) == 2 and rest[0] in ('clips', 'questions') and method == 'DELETE':
-                store.delete(rest[0], rest[1])
-                return 200, {'deleted': rest[1]}
+            if len(rest) == 3 and rest[0] == 'courses' and rest[2] == 'publish' and method == 'POST':
+                course_or_404(rest[1])
+                body = read_json(environ)
+                store.publish_draft(rest[1], body.get('reviewer'), body.get('checks'))
+                return teacher_course(rest[1])
+            if len(rest) == 4 and rest[0] == 'courses' and rest[2] in ('clips', 'questions') and method == 'DELETE':
+                course_or_404(rest[1])
+                store.delete(rest[2], rest[3], rest[1])
+                return 200, {'deleted': rest[3]}
         elif parts[:1] == ['courses']:
             if len(parts) == 2 and method == 'GET':
                 return student_course(parts[1])
@@ -546,6 +639,9 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
             status, body = route(method, path, environ)
         except HttpError as e:
             status, body = e.status, {'error': {'field': e.field, 'message': e.message}}
+        except Exception:
+            LOG.exception('course_request_failed method=%s path=%s', method, path)
+            status, body = 500, {'error': {'field': 'server', 'message': 'the server could not finish this request'}}
         payload = json.dumps(body, ensure_ascii=False).encode()
         start_response(f'{status} {HTTPStatus(status).phrase}',
                        [('Content-Type', 'application/json; charset=utf-8'), ('Content-Length', str(len(payload))),

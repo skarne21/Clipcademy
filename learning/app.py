@@ -236,7 +236,7 @@ def _env_list(name, default=""):
 
 application = make_app(
     db_path=os.environ.get("CLIPCADEMY_DB", os.path.join(grading.HERE, "clipcademy.db")),
-    allowed_origins=_env_list("CLIPCADEMY_ALLOWED_ORIGINS", "*"),
+    allowed_origins=_env_list("CLIPCADEMY_ALLOWED_ORIGINS"),
     build_ids=_env_list("CLIPCADEMY_BUILD_IDS"),
     admin_token=os.environ.get("CLIPCADEMY_ADMIN_TOKEN"),
     video_app=_load_video_app(),

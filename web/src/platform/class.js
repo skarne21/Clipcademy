@@ -1,6 +1,6 @@
 // Students (US-34, US-42, US-43): join with a class code, watch a topic's clips, then answer from memory. A wrong
 // answer plays the follow-up clip for that mistake and then a fresh question, exactly as in the biology app; the
-// server grades with the MVP's rules. Each topic's place is saved in this browser per class code.
+// server grades with the MVP's rules. Each topic's place is saved per published class version.
 import '../style.css'
 import './platform.css'
 import { api, h, mount, remember } from './dom.js'
@@ -11,8 +11,8 @@ let course = null
 let saved = {} // objective_id -> { step, clip, remediation_state, last_result }
 
 const codeFromHash = () => (location.hash.match(/^#\/?([A-Za-z0-9]{6})\b/) ?? [])[1]
-const progressKey = () => `clipcademy-class-progress-${course.join_code}`
-const openKey = () => `clipcademy-class-open-${course.join_code}`
+const progressKey = () => `clipcademy-class-progress-${course.join_code}-${course.version ?? 0}`
+const openKey = () => `clipcademy-class-open-${course.join_code}-${course.version ?? 0}`
 const save = () => remember.set(progressKey(), JSON.stringify(saved))
 const fresh = () => ({ step: 'clips', clip: 0, remediation_state: {}, last_result: null })
 const progress = (obj) => (saved[obj.objective_id] ??= fresh())
@@ -146,11 +146,13 @@ function questionScreen(oi) {
     try {
       const result = await api('POST', `/courses/${course.join_code}/attempts`, { body: {
         attempt_id: attemptId, objective_id: obj.objective_id, question_id: q.question_id,
-        selected_choice_id: picked, remediation_state: p.remediation_state } })
+        selected_choice_id: picked, remediation_state: p.remediation_state, version: course.version } })
       setStep(oi, { step: 'feedback', remediation_state: result.remediation_state,
         last_result: { ...result, answer: `${picked}. ${q.choices.find((c) => c.choice_id === picked).text}` } })
     } catch (err) {
-      error.replaceChildren(h('p', { class: 'error-text', role: 'alert' }, `Couldn't check your answer. ${err.message}`))
+      error.replaceChildren(h('p', { class: 'error-text', role: 'alert' }, `Couldn't check your answer. ${err.message}`),
+        err.status === 409 && err.message.includes('class was updated')
+          ? h('button', { type: 'button', class: 'secondary', onclick: () => load(course.join_code) }, 'Reload updated class') : null)
       submit.disabled = false
       choices.forEach((b) => (b.disabled = false))
     }

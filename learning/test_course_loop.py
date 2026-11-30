@@ -46,12 +46,14 @@ class Loop(Platform):
         self.worker.pipeline = self.pipeline
         self.course = self.generated()
         self.code = self.course['join_code']
+        self.version = call(self.app, 'GET', f'/courses/{self.code}')[2]['version']
         self.state = {}
         self.q = lambda tail: f"{self.course['course_id']}-price_changes-{tail}"
 
     def answer(self, question, choice, state=None):
         body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes', 'question_id': self.q(question),
-                'selected_choice_id': choice, 'remediation_state': self.state if state is None else state}
+                'selected_choice_id': choice, 'remediation_state': self.state if state is None else state,
+                'version': self.version}
         status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)
         if status == 200:
             self.state = result['remediation_state']
@@ -104,7 +106,7 @@ class Loop(Platform):
     def test_deleted_followup_clip_still_leads_to_the_retry(self):
         view = self.view(self.course['course_id'])
         clip = next(c for c in view['clips'] if c['variant_id'] == 'demand_down_followup')
-        call(self.app, 'DELETE', f"/teacher/clips/{clip['clip_id']}", headers=AUTH)
+        call(self.app, 'DELETE', f"/teacher/courses/{self.course['course_id']}/clips/{clip['clip_id']}", headers=AUTH)
         _, _, body = call(self.app, 'GET', f'/courses/{self.code}')
         self.assertNotIn('demand_down_followup', body['objectives'][0]['followups'])
         _, result = self.answer('q1', 'B')
@@ -117,7 +119,7 @@ class Loop(Platform):
 
     def test_same_attempt_sent_twice_gets_the_same_result(self):
         body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes', 'question_id': self.q('q1'),
-                'selected_choice_id': 'B', 'remediation_state': {}}
+                'selected_choice_id': 'B', 'remediation_state': {}, 'version': self.version}
         status, _, first = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)
         again = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)[2]
         self.assertEqual(status, 200, first)
@@ -128,8 +130,10 @@ class OlderCourse(Platform):
     def test_wrong_answer_without_misconceptions_ends_in_needs_review(self):
         # Courses made before US-40/41 have no follow-ups; a wrong answer can't loop, so it shows the key points.
         course = self.generated()
+        version = call(self.app, 'GET', f"/courses/{course['join_code']}")[2]['version']
         body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes',
-                'question_id': f"{course['course_id']}-price_changes-q1", 'selected_choice_id': 'B', 'remediation_state': {}}
+                'question_id': f"{course['course_id']}-price_changes-q1", 'selected_choice_id': 'B',
+                'remediation_state': {}, 'version': version}
         status, _, result = call(self.app, 'POST', f"/courses/{course['join_code']}/attempts", body)
         self.assertEqual((status, result['action']), (200, 'needs_review'))
         self.assertEqual(result['feedback'], 'It falls when supply rises.')

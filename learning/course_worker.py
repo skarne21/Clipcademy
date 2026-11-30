@@ -142,8 +142,8 @@ class Worker:
             else:
                 questions = [{**q, 'objective_label': q.get('objective_label') or labels.get(q['objective_id'], '')}
                              for q in qs.get('questions', [])]
-                self.store.replace_content(cid, questions, rendered)
-                self.store.update_job(jid, status='done', stage='Live for your class', report=summary, finished_at=now(),
-                                      message=f'{made} clips and {summary["questions"]} questions are live for your class.')
+                self.store.set_draft(cid, questions, rendered)
+                self.store.update_job(jid, status='done', stage='Ready for review', report=summary, finished_at=now(),
+                                      message=f'{made} clips and {summary["questions"]} questions are ready to review.')
         except Exception as err:
             self.store.update_job(jid, status='failed', stage='Stopped', message=_message(err), finished_at=now())
