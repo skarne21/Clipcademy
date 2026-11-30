@@ -1,5 +1,6 @@
 """Red-team regression tests linked to course issues #71, #74 and #82."""
 import unittest
+from unittest.mock import patch
 
 from test_courses import Platform, call, AUTH
 from test_grading import attempt
@@ -188,3 +189,14 @@ class AccessAndErrors(Platform):
         job = self.view(course['course_id'])['job']
         self.assertEqual(job['status'], 'failed')
         self.assertNotIn('private provider text', str(job))
+
+
+class StudyApiErrors(unittest.TestCase):
+    def test_unexpected_grading_fault_returns_json_500(self):
+        from test_app import new_app, call as study_call
+
+        with patch('grading.grade', side_effect=RuntimeError('private traceback text')):
+            status, headers, body = study_call(new_app(), 'POST', '/attempts', {})
+        self.assertEqual(status, 500)
+        self.assertIn('application/json', headers['Content-Type'])
+        self.assertNotIn('private traceback text', str(body))
