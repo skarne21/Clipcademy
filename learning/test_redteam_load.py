@@ -1,6 +1,7 @@
 """US-54/#94: bounded smoke load for the serial worker and concurrent student grading."""
 import concurrent.futures
 import time
+import tracemalloc
 import uuid
 
 from test_courses import Platform, call, AUTH
@@ -26,13 +27,20 @@ class CourseLoad(Platform):
             self.upload(course['course_id'])
             self.assertEqual(call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)[0], 202)
             courses.append(course)
-        start = time.monotonic()
-        for _ in courses:
-            self.assertTrue(self.worker.run_next())
-        queue_seconds = time.monotonic() - start
+        tracemalloc.start()
+        try:
+            start = time.monotonic()
+            for _ in courses:
+                self.assertTrue(self.worker.run_next())
+            queue_seconds = time.monotonic() - start
+            _, queue_peak_bytes = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
         for course in courses:
             self.assertEqual(self.view(course['course_id'])['job']['status'], 'done')
         self.assertLess(queue_seconds, 10, 'the fake worker queue took unexpectedly long')
+        self.assertLess(queue_peak_bytes, 64 * 1024 * 1024,
+                        'the fake worker queue used unexpectedly much Python memory')
 
         course = courses[0]
         self.assertEqual(call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish",
