@@ -165,3 +165,46 @@ The implementation then passed these green checks:
 - GitHub Actions release run for pushed implementation `e84ef1e`: passed [Course platform release checks](https://github.com/skarne21/Clipcademy/actions/runs/46530499184), including Python course/video tests, web build, and browser smoke tests.
 
 Green implementation commit: `531e0d6` (`feat(US-55): ship recall-first course flow`).
+
+## Member B packages (US-56 to US-60): tests written after the code
+
+**This cycle did not follow test-first order.** The Member B work in `planning/IMPLEMENTATION_WORK_SPLIT.md` (B1, B3,
+B4, B6, and the B5 documents) was implemented and tested in one commit, `1eaee0d` on `member-b`, with the tests written
+after the code. There is no test-only red commit. To show the tests do check the new behaviour, the new and updated
+tests were re-run against the previous implementation, `89897a6`, in a separate worktree. Those failures are recorded
+below. The commit history was left as it is rather than rewritten.
+
+Red, re-run against `89897a6` (new tests, old code):
+
+| Story | Tests | Result on `89897a6` |
+| --- | --- | --- |
+| US-56 (B1) | `learning/test_pilot_review_and_progress.py` `Progress` | 4 fail: `POST /courses/<code>/progress` and `/restart` return 404 (`KeyError: 'objectives'`, `KeyError: 'remediation_state'`, `404 != 409`) |
+| US-56 (B1) | `web/e2e/class-loop.mjs` | Fails: waiting for "0 of 2 topics finished"; the old home page has no Start button or finished count |
+| US-57 (B3) | `learning/test_pilot_review_and_progress.py` `Review` | 7 fail: `no endpoint at POST .../reject`, `KeyError: 'hash'`, `KeyError: 'review_events'`, `KeyError: 'code'` (no `REVIEW_STALE`) |
+| US-57 (B3) | `web/e2e/teacher-review.mjs` | Fails: "What this draft contains" not on the page |
+| US-58 (B6) | `learning/test_showcase.py` | Import fails: `No module named 'demo'` |
+| US-59 (B4) | `learning/test_release.py` | Import fails: `No module named 'backup'` |
+| US-59 (B4) | Transition table (`TransitionTable` in `learning/test_release.py`) | **Passes** on `89897a6`: `learning/grading.py` is unchanged, so this is a characterization test of existing rules, not a red/green pair |
+
+Whole learning suite on `89897a6` with the new tests: 143 run, 3 failures and 10 errors, all in the rows above.
+
+Green, at `1eaee0d`:
+
+- `python3 -m unittest discover -s learning -p 'test_*.py' -q`: 152 tests passed.
+- `python3 -m unittest discover -s video/course -p 'test_*.py' -q`: 79 tests passed. In `video/`, `test_layout.CaptionLayoutTest`
+  errors on the local Remotion still render; it errors the same way on `89897a6`, so it is not caused by this work.
+- `npm run build`; `node e2e/home.mjs`, `node e2e/class-loop.mjs`, `node e2e/teacher-review.mjs`: passed.
+- Real server on localhost (no mocks): `learning/preflight.py` 12/12 and `web/e2e/showcase.mjs` passed.
+- GitHub Actions: not run yet for this branch, so the new CI showcase step has no CI evidence.
+
+Changed tests: publishing now requires the draft hash, so the publish calls in `learning/test_courses.py`,
+`learning/test_redteam_probes.py` and `learning/test_redteam_load.py` now go through a `reviewed()` helper that reads
+the current hash. `web/e2e/class-loop.mjs` was rewritten for the new screens and its click helper now waits for the
+button (the first version clicked before the feedback screen rendered).
+
+Known gaps against the work split's "Done when": B1's needs-review rule and three questions per lecture, B2 (due
+set), browser proof of old content staying live after a rejection (API-tested only; the browser test is mocked),
+due-set and refresh/conflict rows in the transition table, and the load and deployed-build checks.
+
+**Review of the generated tests by a team member: pending.** As with earlier cycles, the AI-generated tests must be
+reviewed before this cycle counts as complete.

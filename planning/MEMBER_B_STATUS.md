@@ -5,6 +5,10 @@ Status against [IMPLEMENTATION_WORK_SPLIT.md](IMPLEMENTATION_WORK_SPLIT.md), as 
 that does not depend on it. Items that need a person (review, vendor terms, consent/IRB, real phones, the priced ask)
 are templates or checklists, not completed work.
 
+User stories: US-56 (B1), US-57 (B3), US-58 (B6), US-59 (B4), US-60 (B5) in `planning/user_stories.py`,
+`planning/USER_STORIES.md` and `planning/redteam_issues/`. TDD evidence, including that these tests were written after
+the code and re-run red against `89897a6`, is in `planning/TDD_LOG.md` under "Member B packages".
+
 ## B1. Question-first student experience: mostly done
 
 Done (`web/src/platform/class.js`, `learning/courses.py`; tests `web/e2e/class-loop.mjs`,

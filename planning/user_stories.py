@@ -435,6 +435,75 @@ STORIES = [
       'Feedback shows my selected answer and explains why it is correct or why it does not fit.',
       'Wrong answers still play the mapped follow-up and lead to a fresh retry; progress resumes at the saved step.'],
      'learning/test_course_loop.py; web/e2e/class-loop.mjs; npm run build'),
+    ('US-56', 'Question-first practice that recovers from refreshes, other tabs and missing clips', 'student',
+     'every topic to start on its question, to come back from a lesson clip to the same question with my choices kept, '
+     'and to carry on when my saved progress is lost, another tab moved on, or a clip will not play',
+     'I always practise recall first and never lose my place or get stuck', 'R1', ['H1', 'H2'], 'student',
+     'Team Member B', 'in progress',
+     ['A topic opens on its question, never on a clip; the home page offers Start or Continue and shows topics finished; '
+      'the question screen shows question n of N.',
+      'Opening the lesson clip from a question and coming back keeps the chosen answer and confidence selected, also after a refresh.',
+      'A missing follow-up clip, or a clip that fails to load, shows "Clip unavailable" with the explanation as text, and '
+      'the retry question stays available.',
+      'On load and after a refused answer the page reads the server\'s grading state (`POST /courses/<code>/progress`) and '
+      'resumes where grading is, with a plain message; it never silently resets progress.',
+      'Restart clears the topic on the server too (`POST /courses/<code>/restart`), so a finished topic can be practised again.',
+      'The page says progress is tied to this browser and cannot be recovered after clearing data or switching device; '
+      'the BIO101 alpha class is labelled as separate from pilot classes.',
+      '(open, needs Member A grading state A2) Reaching needs_review does not drop the topic\'s remaining required questions.',
+      '(open, needs Member A generation A4) Exactly three required questions per lecture.'],
+     'learning/test_pilot_review_and_progress.py (Progress); web/e2e/class-loop.mjs'),
+    ('US-57', 'Approve or reject a draft, with stale reviews refused and review effort recorded', 'teacher',
+     'to see what a draft contains and what is missing, to approve or reject it, and to be stopped if the draft changed '
+     'while I was reviewing', 'only the content I actually checked reaches students, and review time is measured',
+     'R5', ['H2'], 'review', 'Team Member B', 'built',
+     ['The draft shows, per topic, intro clips, required and retry questions, follow-up clips per mistake, and gaps '
+      '(missing follow-up clips, captions, transcripts, sources).',
+      'Approve and reject quote the draft\'s hash; a review of a replaced draft returns 409 `REVIEW_STALE` and the page asks '
+      'the teacher to reload; nothing is published.',
+      'Reject needs a reviewer name and a reason, discards the draft, and leaves the published class unchanged.',
+      'Each decision records reviewer, checklist, corrections, reason, review time measured in the tab, and time from first '
+      'upload to decision, shown as review history.',
+      'The page says PDF quotes need a manual check against the cited page and that automated checks do not prove correctness.'],
+     'learning/test_pilot_review_and_progress.py (Review); web/e2e/teacher-review.mjs'),
+    ('US-58', 'A showcase class that resets in one command and passes a preflight', 'presenter',
+     'a sample class with a fixed code that I can reset between visitors without any AI calls, and one command that '
+     'checks the server, every clip and the disk', 'guests can try ClipCademy at the showcase and I know it works before they arrive',
+     'R8', ['H1'], 'hosting', 'Team Member B', 'built',
+     ['`learning/demo.py reset` seeds class `TRYME2` from the rendered biology clips with no Gemini or ElevenLabs call, '
+      'removes and re-seeds only the demo course, and refuses to run without a named reviewer or with a code another class uses.',
+      'The demo goes through the same draft, hash and publish path as a teacher\'s class, so its review record names the reviewer.',
+      '`learning/preflight.py` checks the pages, that teacher routes need the password, the class route, byte-range playback '
+      'of every clip, every caption file, and the data folder; each failure says what to do and no secret is printed.',
+      '`web/e2e/showcase.mjs` walks the visitor path on a real server at 320 px with reduced motion: question first, wrong '
+      'answer, feedback, follow-up clip loads, fresh retry, next question.',
+      'README.md and DEPLOY.md describe private drafts, teacher approval and the showcase steps the same way.',
+      '(open, needs a deployment) The visitor path passes on the deployed showcase build.'],
+     'learning/test_showcase.py; web/e2e/showcase.mjs (CI showcase step); manual run on localhost:8010'),
+    ('US-59', 'A release record, restore rehearsal and transition table for every build', 'maintainer',
+     'every build to produce a release record, a tested backup and restore, and a table of grading transitions',
+     'a release is reproducible, a bad deploy can be undone, and no gate is silently skipped', 'R8', ['H1'], 'hosting',
+     'Team Member B', 'in progress',
+     ['CI runs the showcase gate and writes `release-evidence/record.json` and `record.md` with commit, build ID, each '
+      'gate\'s pass/fail/skip and the smoke result.',
+      'Gates only a person can do (real phones, provider canary, restore on a pilot copy, on-call owner, deployed teacher '
+      'flow) are listed as "needs a person" and keep the build from being marked releasable.',
+      '`learning/backup.py` backs up databases and media together, restores only into an empty folder, and verifies '
+      'hashes and SQLite integrity; a rehearsal restores and serves the same class and progress.',
+      'A table test covers each grading (state, event) pair, including exhausted retry pools and two objectives in remediation.',
+      '(open, needs Member A) Load check under concurrency limits, provider failure canary, migration tests, due-set rows.',
+      '(open, needs a person) Real-device checks, restore rehearsal on pilot data, on-call owner.'],
+     'learning/test_release.py; learning/release_record.py; planning/RELEASE_RUNBOOK.md'),
+    ('US-60', 'Pilot protocol, review packet, data inventory and business case drafted', 'team',
+     'the pilot\'s preregistration, content review packet, data inventory, business case and readout drafted from the spec',
+     'recruitment waits until every human gate is decided and the pilot ends with evidence, not impressions', 'R6',
+     ['H2', 'H3'], 'research', 'Team Member B', 'in progress',
+     ['`planning/pilot/` holds a preregistration draft, content review packet, data inventory of the current build, '
+      'business case template and readout template; every decision a person must make is marked "Decision needed".',
+      'The data inventory states what the current code stores and sends, including gaps against the spec.',
+      '(open, needs people) Preregistration locked, content reviewed, vendor terms confirmed, consent/IRB answer, '
+      'business case filled in, priced ask recorded.'],
+     'planning/pilot/*.md'),
 ]
 
 AREA_LABELS = {'student': 'area: student app', 'ai': 'area: AI', 'content': 'area: content & video',
@@ -526,6 +595,7 @@ def markdown():
         ('Home page: class code or teacher sign-in', 'US-48'),
         ('Biology lessons under class code BIO101', 'US-49'),
         ('Recall-first course flow, confidence and explanatory feedback', 'US-55'),
+        ('Member B: recovery and clip-unavailable fallback, draft review, showcase, release gate, pilot documents', 'US-56, US-57, US-58, US-59, US-60'),
     ]
     out += [f'| {a} | {b} |' for a, b in coverage]
     covered = {x.strip() for _, b in coverage for x in b.split(',')}

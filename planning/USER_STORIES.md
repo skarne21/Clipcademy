@@ -760,6 +760,89 @@ Acceptance criteria:
 
 Evidence: `learning/test_course_loop.py`; `web/e2e/class-loop.mjs`; `npm run build`
 
+### US-56: Question-first practice that recovers from refreshes, other tabs and missing clips
+
+> As a student, I want every topic to start on its question, to come back from a lesson clip to the same question with my choices kept, and to carry on when my saved progress is lost, another tab moved on, or a clip will not play, so that I always practise recall first and never lose my place or get stuck.
+
+Requirement R1 · Hypotheses H1, H2 · Owner Team Member B · Status **in progress**
+
+Acceptance criteria:
+
+1. A topic opens on its question, never on a clip; the home page offers Start or Continue and shows topics finished; the question screen shows question n of N.
+2. Opening the lesson clip from a question and coming back keeps the chosen answer and confidence selected, also after a refresh.
+3. A missing follow-up clip, or a clip that fails to load, shows "Clip unavailable" with the explanation as text, and the retry question stays available.
+4. On load and after a refused answer the page reads the server's grading state (`POST /courses/<code>/progress`) and resumes where grading is, with a plain message; it never silently resets progress.
+5. Restart clears the topic on the server too (`POST /courses/<code>/restart`), so a finished topic can be practised again.
+6. The page says progress is tied to this browser and cannot be recovered after clearing data or switching device; the BIO101 alpha class is labelled as separate from pilot classes.
+7. (open, needs Member A grading state A2) Reaching needs_review does not drop the topic's remaining required questions.
+8. (open, needs Member A generation A4) Exactly three required questions per lecture.
+
+Evidence: learning/test_pilot_review_and_progress.py (Progress); web/e2e/class-loop.mjs
+
+### US-57: Approve or reject a draft, with stale reviews refused and review effort recorded
+
+> As a teacher, I want to see what a draft contains and what is missing, to approve or reject it, and to be stopped if the draft changed while I was reviewing, so that only the content I actually checked reaches students, and review time is measured.
+
+Requirement R5 · Hypotheses H2 · Owner Team Member B · Status **built**
+
+Acceptance criteria:
+
+1. The draft shows, per topic, intro clips, required and retry questions, follow-up clips per mistake, and gaps (missing follow-up clips, captions, transcripts, sources).
+2. Approve and reject quote the draft's hash; a review of a replaced draft returns 409 `REVIEW_STALE` and the page asks the teacher to reload; nothing is published.
+3. Reject needs a reviewer name and a reason, discards the draft, and leaves the published class unchanged.
+4. Each decision records reviewer, checklist, corrections, reason, review time measured in the tab, and time from first upload to decision, shown as review history.
+5. The page says PDF quotes need a manual check against the cited page and that automated checks do not prove correctness.
+
+Evidence: learning/test_pilot_review_and_progress.py (Review); web/e2e/teacher-review.mjs
+
+### US-58: A showcase class that resets in one command and passes a preflight
+
+> As a presenter, I want a sample class with a fixed code that I can reset between visitors without any AI calls, and one command that checks the server, every clip and the disk, so that guests can try ClipCademy at the showcase and I know it works before they arrive.
+
+Requirement R8 · Hypotheses H1 · Owner Team Member B · Status **built**
+
+Acceptance criteria:
+
+1. `learning/demo.py reset` seeds class `TRYME2` from the rendered biology clips with no Gemini or ElevenLabs call, removes and re-seeds only the demo course, and refuses to run without a named reviewer or with a code another class uses.
+2. The demo goes through the same draft, hash and publish path as a teacher's class, so its review record names the reviewer.
+3. `learning/preflight.py` checks the pages, that teacher routes need the password, the class route, byte-range playback of every clip, every caption file, and the data folder; each failure says what to do and no secret is printed.
+4. `web/e2e/showcase.mjs` walks the visitor path on a real server at 320 px with reduced motion: question first, wrong answer, feedback, follow-up clip loads, fresh retry, next question.
+5. README.md and DEPLOY.md describe private drafts, teacher approval and the showcase steps the same way.
+6. (open, needs a deployment) The visitor path passes on the deployed showcase build.
+
+Evidence: learning/test_showcase.py; web/e2e/showcase.mjs (CI showcase step); manual run on localhost:8010
+
+### US-59: A release record, restore rehearsal and transition table for every build
+
+> As a maintainer, I want every build to produce a release record, a tested backup and restore, and a table of grading transitions, so that a release is reproducible, a bad deploy can be undone, and no gate is silently skipped.
+
+Requirement R8 · Hypotheses H1 · Owner Team Member B · Status **in progress**
+
+Acceptance criteria:
+
+1. CI runs the showcase gate and writes `release-evidence/record.json` and `record.md` with commit, build ID, each gate's pass/fail/skip and the smoke result.
+2. Gates only a person can do (real phones, provider canary, restore on a pilot copy, on-call owner, deployed teacher flow) are listed as "needs a person" and keep the build from being marked releasable.
+3. `learning/backup.py` backs up databases and media together, restores only into an empty folder, and verifies hashes and SQLite integrity; a rehearsal restores and serves the same class and progress.
+4. A table test covers each grading (state, event) pair, including exhausted retry pools and two objectives in remediation.
+5. (open, needs Member A) Load check under concurrency limits, provider failure canary, migration tests, due-set rows.
+6. (open, needs a person) Real-device checks, restore rehearsal on pilot data, on-call owner.
+
+Evidence: learning/test_release.py; learning/release_record.py; planning/RELEASE_RUNBOOK.md
+
+### US-60: Pilot protocol, review packet, data inventory and business case drafted
+
+> As a team, I want the pilot's preregistration, content review packet, data inventory, business case and readout drafted from the spec, so that recruitment waits until every human gate is decided and the pilot ends with evidence, not impressions.
+
+Requirement R6 · Hypotheses H2, H3 · Owner Team Member B · Status **in progress**
+
+Acceptance criteria:
+
+1. `planning/pilot/` holds a preregistration draft, content review packet, data inventory of the current build, business case template and readout template; every decision a person must make is marked "Decision needed".
+2. The data inventory states what the current code stores and sends, including gaps against the spec.
+3. (open, needs people) Preregistration locked, content reviewed, vendor terms confirmed, consent/IRB answer, business case filled in, priced ask recorded.
+
+Evidence: planning/pilot/*.md
+
 ## 3. Coverage of planned Alpha functionality
 
 | Alpha functionality (Team_Spec, notes.md) | Stories |
@@ -792,5 +875,6 @@ Evidence: `learning/test_course_loop.py`; `web/e2e/class-loop.mjs`; `npm run bui
 | Home page: class code or teacher sign-in | US-48 |
 | Biology lessons under class code BIO101 | US-49 |
 | Recall-first course flow, confidence and explanatory feedback | US-55 |
+| Member B: recovery and clip-unavailable fallback, draft review, showcase, release gate, pilot documents | US-56, US-57, US-58, US-59, US-60 |
 
-Totals: 8 requirements, 50 user stories (48 built, 1 in progress, 1 proposed), 181 acceptance criteria. One GitHub issue per story, labelled `user-story`, its area, its status, and its requirement.
+Totals: 8 requirements, 55 user stories (50 built, 4 in progress, 1 proposed), 209 acceptance criteria. One GitHub issue per story, labelled `user-story`, its area, its status, and its requirement.
