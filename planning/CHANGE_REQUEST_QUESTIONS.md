@@ -17,32 +17,31 @@ Fill in each **Answer:** line. For multiple choice, put an `x` in the box, e.g. 
 - [ ] "Sign in with Google," limited to `@virginia.edu` accounts
 - [ ] Not sure, recommend one
 
-Answer:
+Answer: sign in with email passowrd but it has only @virginia.edu emails, email verificaito for signup and login
 
 **1.2 Who logs in?**
 - [ ] Teachers only
 - [ ] Students only
 - [ ] Both
 
-Answer:
+Answer: both
 
 **1.3 Do class codes stay as a second way for students to get in?**
 - [ ] Yes
 - [ ] No, login only
 
-Answer:
+Answer: teachers should be able to make classes that students can join, and then each class can have differnt units(each unit should be one of the teacher upload stuff) so the same teacher doenst hav eto send the same class code for differnt units in the same class
 
 **1.4 Is this UVA only, or should other schools be able to log in later?**
 - [ ] UVA only
 - [ ] Other schools later
 - [ ] Other schools now
 
-Answer:
+Answer: uva only
 
 **1.5 With real student accounts, progress is tied to a named person, which brings in FERPA (the US student-records privacy law). Is that OK, or should students stay pseudonymous?**
 
-Answer:
-
+Answer: thats ok
 ---
 
 ## 2. React Frontend
@@ -52,11 +51,11 @@ Answer:
 - [ ] Only the new pages in React; keep the existing ones as they are
 - [ ] Not sure, recommend one
 
-Answer:
+Answer: all of it
 
 **2.2 Is there a design to follow (Figma, screenshots, a site you like)? Add links, or say "propose one."**
 
-Answer:
+Answer: Act as a Senior Frontend developer and take inspiratiom from ___
 
 **2.3 A full rewrite means porting the browser tests in `web/e2e/`. Is that OK, and what's the deadline?**
 
@@ -71,25 +70,26 @@ Answer:
 - [ ] Students
 - [ ] Teachers
 - [ ] Anyone
+anyone
 
 **Where should submissions go?**
 - [ ] Our database (view in the app)
 - [ ] An email to us
 - [ ] A Google Form
-- [ ] Other:
+database
 
 **What fields? (rating, free text, screenshot, email, ...)**
 
-Answer:
+Answer: rating text email
 
 ### 3b. Premium plan ("in progress")
 **What should it be?**
 - [ ] A "coming soon" page with a waitlist sign-up
 - [ ] A pricing page with no payments yet
 - [ ] Real payments (Stripe)
-
+coming soon
 **What's in Free and what's in Premium?**
-
+more characters in premium more styles in premium, more credits for uploads in premium
 | Feature | Free | Premium |
 | --- | --- | --- |
 | | | |
@@ -97,7 +97,7 @@ Answer:
 
 **Price (if known):**
 
-Answer:
+Answer: coming soon
 
 ### 3c. Walkthrough page
 **What kind?**
