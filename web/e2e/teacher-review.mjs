@@ -57,6 +57,10 @@ try {
     if (pathname === '/teacher/courses' && req.method() === 'GET') {
       return json({ courses: [{ course_id: 'econ', title: 'Economics', join_code: 'ABC234', created_at: '2026-11-30T12:00:00Z' }] })
     }
+    if (pathname === '/teacher/courses/econ/progress' && req.method() === 'GET') {  // US-61 panel; covered in teacher-progress.mjs
+      return json({ version: published ? 1 : 0, version_id: null, students_joined: 0, students_answered: 0,
+        students_on_older_versions: 0, objectives: [], students: [] })
+    }
     if (pathname === '/teacher/courses/econ' && req.method() === 'GET') {
       return json({ ...base, materials: uploaded ? base.materials : [], job: generated ? base.job : null,
         topics: generated ? base.topics : [], clips: published ? [draftClip] : [],

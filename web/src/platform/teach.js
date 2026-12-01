@@ -183,6 +183,59 @@ function completenessTable(rows) {
         h('td', { class: r.problems.length ? 'problem' : 'note' }, r.problems.length ? h('ul', {}, r.problems.map((x) => h('li', {}, x))) : 'None'))))))]
 }
 
+// US-61: how the published class is doing. Students are anonymous ("Student 1", "Student 2", … in join order).
+const STATUS_LABEL = { not_started: 'Not started', in_progress: 'In progress', complete: 'Complete', needs_review: 'Needs review' }
+const percent = (rate) => (rate == null ? '–' : `${Math.round(rate * 100)}%`)
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+function progressView(report) {
+  if (!report.version) return h('p', { class: 'note' }, 'Publish a reviewed class to see how students are doing.')
+  const topicLabel = Object.fromEntries(report.objectives.map((o) => [o.objective_id, o.label]))
+  return [
+    h('p', {}, `${plural(report.students_joined, 'student')} joined · ${report.students_answered} answered at least one question`,
+      report.students_on_older_versions ? ` · ${report.students_on_older_versions} still on an earlier version` : ''),
+    h('div', { class: 'table-scroll' }, h('table', { class: 'completeness progress-topics' },
+      h('thead', {}, h('tr', {}, ['Topic', 'Not started', 'In progress', 'Complete', 'Needs review', 'Answers', 'First try correct']
+        .map((t) => h('th', { scope: 'col' }, t)))),
+      h('tbody', {}, report.objectives.map((o) => h('tr', {},
+        h('th', { scope: 'row' }, o.label), ...[o.not_started, o.in_progress, o.complete, o.needs_review, o.answers]
+          .map((n) => h('td', {}, String(n))), h('td', {}, percent(o.first_try_correct_rate))))))),
+    report.objectives.map((o) => h('details', { class: 'topic', open: o.mistakes.length > 0 },
+      h('summary', {}, h('strong', {}, o.label), h('span', { class: 'note' }, ` · ${plural(o.mistakes.reduce((n, m) => n + m.count, 0), 'mistake')}`)),
+      o.mistakes.length
+        ? h('ul', {}, o.mistakes.map((m) => h('li', {}, `${m.label} — ${plural(m.count, 'time')}`)))
+        : h('p', { class: 'note' }, 'No mistakes recorded yet.'),
+      h('p', { class: o.confidence.sure.wrong ? 'problem' : 'note' }, `Sure but wrong: ${o.confidence.sure.wrong}`),
+      h('ul', { class: 'note' }, ['sure', 'unsure', 'guessed'].map((c) =>
+        h('li', {}, `${c[0].toUpperCase()}${c.slice(1)}: ${o.confidence[c].right} right, ${o.confidence[c].wrong} wrong`))))),
+    report.students.length > 0 && h('div', { class: 'table-scroll' }, h('table', { class: 'completeness progress-students' },
+      h('thead', {}, h('tr', {}, ['Student', 'Joined', 'Last answer', 'Answers', ...report.objectives.map((o) => o.label)]
+        .map((t) => h('th', { scope: 'col' }, t)))),
+      h('tbody', {}, report.students.map((st) => h('tr', {},
+        h('th', { scope: 'row' }, st.label), h('td', {}, when(st.joined_at)), h('td', {}, st.last_answer_at ? when(st.last_answer_at) : '–'),
+        h('td', {}, String(st.answers)),
+        ...report.objectives.map((o) => h('td', { class: st.topics[o.objective_id] === 'needs_review' ? 'problem' : '' },
+          STATUS_LABEL[st.topics[o.objective_id]] ?? st.topics[o.objective_id] ?? topicLabel[o.objective_id]))))))),
+  ]
+}
+
+function progressPanel(courseId) {
+  const body = h('div', { 'aria-live': 'polite' }, h('p', { class: 'note' }, 'Loading class progress…'))
+  const load = async () => {
+    try {
+      body.replaceChildren(...[progressView(await call('GET', `/teacher/courses/${courseId}/progress`))].flat(Infinity).filter(Boolean))
+    } catch (err) {
+      if (err.status === 401) return fail(err)
+      body.replaceChildren(h('p', { class: 'error-text', role: 'alert' }, `Couldn't load class progress. ${err.message}`))
+    }
+  }
+  load()
+  return h('section', { class: 'panel' },
+    h('div', { class: 'topline' }, h('h2', {}, 'Class progress'),
+      h('button', { type: 'button', class: 'secondary', onclick: load }, 'Refresh progress')),
+    body)
+}
+
 function reviewHistory(events) {
   if (!events?.length) return null
   return h('section', { class: 'panel' },
@@ -291,6 +344,7 @@ async function courseScreen(courseId) {
       draft.clips.map((c) => clipCard(c, course.course_id, true)),
       draft.questions.map((q) => questionCard(q, course.course_id, true)),
       reviewPanel(course, draft)),
+    progressPanel(course.course_id),
     reviewHistory(view.review_events),
     h('section', {},
       h('h2', {}, 'Published clips'),

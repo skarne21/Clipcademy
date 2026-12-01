@@ -1254,6 +1254,82 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
                      'clips': [clip_view(r) for r in store.clips(cid)],
                      'questions': [question_view(r) for r in store.questions(cid)]}
 
+    def class_progress(course_id):
+        """US-61: how the active published version is going, for its teacher. Students are anonymous: they appear as
+        "Student N" in join order, and no session token, token hash, session ID or IP digest leaves this function."""
+        course = course_or_404(course_id)
+        cid = course['course_id']
+        version, version_id = store.course_version(cid), store.active_version_id(cid)
+        older = store.q('SELECT COUNT(*) AS n FROM course_sessions WHERE course_id = ? AND version < ?',
+                        (cid, version))[0]['n']
+        empty = {'version': version, 'version_id': version_id, 'students_joined': 0, 'students_answered': 0,
+                 'students_on_older_versions': older, 'objectives': [], 'students': []}
+        if version <= 0:
+            return 200, empty
+        breakdown_path = courses_root / cid / 'versions' / str(version_id) / 'breakdown.json'
+        if not breakdown_path.is_file():
+            breakdown_path = courses_root / cid / 'breakdown.json'
+        planned = {t['objective_id']: t for t in topics_view(breakdown_path)}
+        objectives = []
+        for row in store.clips(cid, version=version) + store.questions(cid, version=version):
+            if row['objective_id'] not in [o['objective_id'] for o in objectives]:
+                objectives.append({'objective_id': row['objective_id'],
+                                   'label': (planned.get(row['objective_id']) or {}).get('label')
+                                   or row['objective_label'] or row['objective_id']})
+        keys = {o['objective_id']: (lesson(store, cid, o['objective_id'], version=version) or (None, {}, None))[1]
+                for o in objectives}
+        sessions = store.q('SELECT session_id, created_at FROM course_sessions WHERE course_id = ? AND version = ? '
+                           'ORDER BY created_at, rowid', (cid, version))
+        states = {(r['session_id'], r['objective_id']): json.loads(r['state'] or '{}')
+                  for r in store.q('SELECT session_id, objective_id, state FROM course_progress '
+                                   'WHERE course_id = ? AND version = ?', (cid, version))}
+        attempts = store.q('SELECT session_id, objective_id, request, result, created_at FROM course_attempts '
+                           'WHERE course_id = ? AND version = ? ORDER BY created_at, rowid', (cid, version))
+
+        def status(session_id, objective_id):
+            state = states.get((session_id, objective_id)) or {}
+            return state.get('objective_status', 'not_started') if state else 'not_started'
+
+        topics = {o['objective_id']: {**o, 'not_started': 0, 'in_progress': 0, 'complete': 0, 'needs_review': 0,
+                                      'answers': 0, 'first_try_correct_rate': None, 'mistakes': [],
+                                      'confidence': {c: {'right': 0, 'wrong': 0} for c in ('sure', 'unsure', 'guessed')}}
+                  for o in objectives}
+        per_student = {s['session_id']: {'answers': 0, 'last_answer_at': None} for s in sessions}
+        first_tries, mistakes = {}, {}
+        for a in attempts:
+            topic = topics.get(a['objective_id'])
+            if not topic or a['session_id'] not in per_student:
+                continue
+            request, result = json.loads(a['request']), json.loads(a['result'])
+            correct = bool(result.get('correct'))
+            topic['answers'] += 1
+            per_student[a['session_id']]['answers'] += 1
+            per_student[a['session_id']]['last_answer_at'] = a['created_at']
+            first_tries.setdefault((a['session_id'], a['objective_id']), correct)
+            if request.get('confidence') in topic['confidence']:
+                topic['confidence'][request['confidence']]['right' if correct else 'wrong'] += 1
+            if not correct:
+                # From the answer key, so a miss that ends in needs_review still counts against its mistake.
+                choice = ((keys.get(a['objective_id']) or {}).get(request.get('question_id')) or {}) \
+                    .get('choices', {}).get(request.get('selected_choice_id')) or {}
+                if choice.get('misconception_id'):
+                    counts = mistakes.setdefault(a['objective_id'], {})
+                    counts[choice['misconception_id']] = counts.get(choice['misconception_id'], 0) + 1
+        for oid, topic in topics.items():
+            for s in sessions:
+                topic[status(s['session_id'], oid)] += 1
+            tries = [ok for (_, o), ok in first_tries.items() if o == oid]
+            topic['first_try_correct_rate'] = sum(tries) / len(tries) if tries else None
+            labels = {m['misconception_id']: m['label'] for m in (planned.get(oid) or {}).get('misconceptions', [])}
+            topic['mistakes'] = [{'misconception_id': m, 'label': labels.get(m) or m.replace('_', ' '), 'count': n}
+                                 for m, n in sorted(mistakes.get(oid, {}).items(), key=lambda kv: (-kv[1], kv[0]))]
+        students = [{'label': f'Student {i}', 'joined_at': s['created_at'], **per_student[s['session_id']],
+                     'topics': {o['objective_id']: status(s['session_id'], o['objective_id']) for o in objectives}}
+                    for i, s in enumerate(sessions, 1)]
+        return 200, {**empty, 'students_joined': len(sessions),
+                     'students_answered': sum(1 for v in per_student.values() if v['answers']),
+                     'objectives': list(topics.values()), 'students': students}
+
     def student_course(code, environ):
         if (code or '').upper() == BIOLOGY_CODE:
             return 200, biology_class()
@@ -1447,6 +1523,8 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
                 return 201, store.create_course(title[:120])
             if len(rest) == 2 and rest[0] == 'courses' and method == 'GET':
                 return teacher_course(rest[1])
+            if len(rest) == 3 and rest[0] == 'courses' and rest[2] == 'progress' and method == 'GET':
+                return class_progress(rest[1])
             if len(rest) == 4 and rest[0] == 'courses' and rest[2] == 'materials' and method == 'PUT':
                 return upload(environ, rest[1], rest[3])
             if len(rest) == 3 and rest[0] == 'courses' and rest[2] == 'generate' and method == 'POST':
