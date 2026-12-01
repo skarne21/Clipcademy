@@ -18,9 +18,11 @@ export function mount(root, ...children) {
 }
 
 export class ApiError extends Error {
-  constructor(status, message) {
+  constructor(status, message, error = {}) {
     super(message)
     this.status = status
+    this.field = error.field ?? null
+    this.code = error.code ?? null
   }
 }
 
@@ -31,7 +33,7 @@ export async function api(method, path, { body, token, raw, contentType } = {}) 
   if (raw !== undefined) headers['Content-Type'] = contentType || 'application/octet-stream'
   const res = await fetch(path, { method, headers, body: raw ?? (body !== undefined ? JSON.stringify(body) : undefined) })
   const data = await res.json().catch(() => null)
-  if (!res.ok) throw new ApiError(res.status, data?.error?.message ?? `Request failed (${res.status})`)
+  if (!res.ok) throw new ApiError(res.status, data?.error?.message ?? `Request failed (${res.status})`, data?.error ?? {})
   return data
 }
 

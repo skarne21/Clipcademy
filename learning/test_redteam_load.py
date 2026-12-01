@@ -4,7 +4,7 @@ import time
 import tracemalloc
 import uuid
 
-from test_courses import Platform, call, AUTH
+from test_courses import Platform, call, AUTH, reviewed
 
 
 class CourseLoad(Platform):
@@ -44,7 +44,8 @@ class CourseLoad(Platform):
 
         course = courses[0]
         self.assertEqual(call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish",
-                              {'reviewer': 'Load test', 'checks': {'clips': True, 'questions': True, 'sources': True}}, AUTH)[0], 200)
+                              reviewed(self.app, course['course_id'], {'reviewer': 'Load test',
+                                                                       'checks': {'clips': True, 'questions': True, 'sources': True}}), AUTH)[0], 200)
         version = call(self.app, 'GET', f"/courses/{course['join_code']}")[2]['version']
 
         def answer(_):

@@ -1,9 +1,9 @@
 # ClipCademy
 
-ClipCademy turns class notes into short vertical videos and practice questions, built around **active recall**. A
-student watches a few 15–30 second clips, a stick figure explaining one idea at a time with word-by-word captions,
-then answers a question from memory. A wrong answer plays a short follow-up clip aimed at that exact mistake, then a
-question they haven't seen yet. Missing the same idea again plays a second clip that explains it a different way.
+ClipCademy turns class notes into short vertical videos and practice questions, built around **active recall**. In a
+course class the student answers a question from memory **first**; 15–30 second clips (a stick figure explaining one
+idea at a time with word-by-word captions) are there if they get stuck. A wrong answer plays a short follow-up clip
+aimed at that exact mistake, then a question they haven't seen yet. Missing the same idea again plays a second clip that explains it a different way.
 After two follow-ups the topic ends in **Needs review**, with the key points to go over.
 
 The repo holds two apps that share one server, one video renderer and the same grading rules:
@@ -67,9 +67,10 @@ press "Make clips"  ─────────────────►    1.
                                           4. ElevenLabs voices and Remotion animates
                                              each clip
 watch clips and check sources      ◄────── private draft ready for review
-publish reviewed class, share code ──────────────────────────────────────────►   type the code on /
-                                                                                     watch the intro clips
-                                                                                     answer from memory
+publish (or reject with a reason)
+share code ──────────────────────────────────────────────────────────────────►   type the code on /
+                                                                                     answer from memory first
+                                                                                     (lesson clip optional)
                                                                                      wrong → follow-up clip
                                                                                        → new question
 ```
@@ -82,8 +83,9 @@ student session.
 **Grading.** Students' answers are graded on the server by `learning/grading.py`, the same rules the study app uses.
 Each wrong choice maps to a misconception; the first miss plays that misconception's v1 clip and a retry question, a
 second miss plays the v2 clip and a second retry, and two follow-up cycles per topic end in Needs review. Progress is
-saved in the student's browser per published class version, while the server owns the grading state. A refresh resumes
-the same version; publishing a new version starts fresh progress and gives an old tab a clear reload message.
+saved in the student's browser per published class version, while the server owns the grading state: the page re-reads
+it on load, so a refresh, a lost local copy or a second tab resumes where grading is. Publishing a new version starts
+fresh progress and gives an old tab a clear reload message.
 
 ## Repository map
 
@@ -121,9 +123,13 @@ python -m pytest learning video        # Python: learning service, course platfo
 Browser tests use your installed Chrome. Start `npm run dev` in `web/`, then run, from `web/`:
 
 ```sh
-node e2e/class-loop.mjs                # class page: wrong-answer loop, refresh, Needs review, Restart
+node e2e/class-loop.mjs                # class page: question first, clip and back, wrong-answer loop, refresh,
+                                       #   server-state recovery, Clip unavailable, Needs review, Restart
+node e2e/teacher-review.mjs            # teacher page: private draft, gaps, reject, stale review, publish
 node e2e/home.mjs                      # home page: class code and teacher sign-in
 ```
+
+The showcase check runs against a real server instead of mocks; see **Showcase demo** in [DEPLOY.md](DEPLOY.md).
 
 Notes:
 - `video/course/test_course_layout.py` renders real frames, so it needs `npm ci` in `video/remotion`.
@@ -139,8 +145,9 @@ Features are built test-first: the failing test is committed before the code tha
 ## Limits to know
 
 - **Teacher review before release.** Generated clips and questions are private drafts. The teacher checks video,
-  questions, and source quotes, then enters a reviewer name and publishes. Previously published content remains live
-  while a replacement is reviewed.
+  questions, and source quotes, then enters a reviewer name and publishes, or rejects the draft with a reason. A review
+  of a draft that has since been replaced is refused. Previously published content remains live while a replacement
+  is reviewed and after a rejection.
 - **One shared teacher password**, no individual teacher accounts. **Students are anonymous**; course progress is
   saved in their browser and held by the server for grading.
 - **Five scene types** (steps, compare, flow, term, myth/fact). Subjects that need real diagrams would need new ones.

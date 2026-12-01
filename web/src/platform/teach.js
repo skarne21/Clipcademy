@@ -148,6 +148,87 @@ function questionCard(q, courseId, draft = false) {
         h('button', { type: 'button', class: 'secondary', onclick: remove(courseId, 'questions', q.question_id) }, 'Delete'))))
 }
 
+const minutes = (seconds) => (seconds == null ? 'not recorded' : `${Math.max(1, Math.round(seconds / 60))} min`)
+const reviewStartKey = (hash) => `clipcademy-review-start-${hash}`
+
+// B3: review time runs from when this draft was first opened in this tab until approve or reject.
+function reviewSeconds(hash) {
+  const start = Number(session.get(reviewStartKey(hash)))
+  return start ? Math.round((Date.now() - start) / 1000) : null
+}
+
+// B3: per topic, what the draft has and what is missing, before the teacher approves it.
+function completenessTable(rows) {
+  if (!rows?.length) return null
+  const problems = rows.reduce((n, r) => n + r.problems.length, 0)
+  return [
+    h('h3', {}, 'What this draft contains'),
+    h('p', { class: problems ? 'problem' : 'note' }, problems
+      ? `${problems} gap${problems === 1 ? '' : 's'} found. Students get text feedback where a clip is missing; reject the draft if a gap matters.`
+      : 'Every topic has an intro clip, a required question, and a follow-up clip for each mistake.'),
+    h('div', { class: 'table-scroll' }, h('table', { class: 'completeness' },
+      h('thead', {}, h('tr', {}, ['Topic', 'Intro clips', 'Required questions', 'Retry questions', 'Follow-up clips', 'Gaps'].map((t) => h('th', { scope: 'col' }, t)))),
+      h('tbody', {}, rows.map((r) => h('tr', {},
+        h('th', { scope: 'row' }, r.label || r.objective_id), h('td', {}, String(r.intro_clips)), h('td', {}, String(r.required_questions)),
+        h('td', {}, String(r.retry_questions)), h('td', {}, `${r.followup_clips} for ${r.misconceptions} mistake${r.misconceptions === 1 ? '' : 's'}`),
+        h('td', { class: r.problems.length ? 'problem' : 'note' }, r.problems.length ? h('ul', {}, r.problems.map((x) => h('li', {}, x))) : 'None'))))))]
+}
+
+function reviewHistory(events) {
+  if (!events?.length) return null
+  return h('section', { class: 'panel' },
+    h('h2', {}, 'Review history'),
+    h('ul', { class: 'file-list' }, events.map((e) => h('li', {},
+      h('strong', {}, e.decision === 'approved' ? `Approved (version ${e.version})` : 'Rejected'), ` by ${e.reviewer}, ${when(e.decided_at)}`,
+      h('span', { class: 'block note' }, `Review time ${minutes(e.review_seconds)} · upload to decision ${minutes(e.upload_to_decision_seconds)}`),
+      e.reason && h('span', { class: 'block' }, `Reason: ${e.reason}`),
+      e.corrections && h('span', { class: 'block' }, `Corrections: ${e.corrections}`)))))
+}
+
+function reviewPanel(course, draft) {
+  if (!session.get(reviewStartKey(draft.hash))) session.set(reviewStartKey(draft.hash), String(Date.now()))
+  const result = h('div', { 'aria-live': 'polite' })
+  const reviewer = h('input', { id: 'reviewer', class: 'field', maxlength: '120', placeholder: 'Your name', autocomplete: 'name' })
+  const corrections = h('textarea', { id: 'corrections', class: 'field area', maxlength: '2000',
+    placeholder: 'What you had to fix or would change (optional)' })
+  const reason = h('textarea', { id: 'reason', class: 'field area', maxlength: '2000', placeholder: 'Why this draft should not go to students' })
+  const checks = Object.fromEntries(['clips', 'questions', 'sources'].map((name) =>
+    [name, h('input', { type: 'checkbox', id: `check-${name}` })]))
+  const decide = (action, body) => async () => {
+    result.replaceChildren()
+    try {
+      await call('POST', `/teacher/courses/${course.course_id}/${action}`, { body: {
+        ...body(), reviewer: reviewer.value.trim(), corrections: corrections.value.trim(),
+        draft_hash: draft.hash, review_seconds: reviewSeconds(draft.hash) } })
+      session.set(reviewStartKey(draft.hash), null)
+      route()
+    } catch (err) {
+      if (err.status === 401) return fail(err)
+      result.replaceChildren(h('p', { class: 'error-text', role: 'alert' }, err.code === 'REVIEW_STALE'
+        ? 'This draft changed after you opened this page, so your review no longer matches it. Reload and review the new draft.'
+        : err.message),
+      err.code === 'REVIEW_STALE' && h('button', { type: 'button', class: 'secondary', onclick: route }, 'Reload the draft'))
+    }
+  }
+  return [
+    h('h3', {}, 'Your review'),
+    h('label', { for: 'reviewer', class: 'field-label' }, 'Reviewer name'), reviewer,
+    h('label', { for: 'corrections', class: 'field-label' }, 'Corrections'), corrections,
+    h('div', { class: 'review-actions' },
+      h('fieldset', {},
+        h('legend', { class: 'field-label' }, 'Approve and publish'),
+        h('label', {}, checks.clips, ' I watched every clip, including captions and narration.'),
+        h('label', {}, checks.questions, ' I checked every question, answer, and feedback.'),
+        h('label', {}, checks.sources, ' I checked every source quote against the uploaded notes, including each PDF page.'),
+        h('button', { type: 'button', class: 'primary', onclick: decide('publish', () => ({
+          checks: Object.fromEntries(Object.entries(checks).map(([key, input]) => [key, input.checked])) })) }, 'Publish reviewed class')),
+      h('fieldset', {},
+        h('legend', { class: 'field-label' }, 'Reject'),
+        h('label', { for: 'reason', class: 'note' }, 'Rejecting discards this draft. Students keep the class they have now.'), reason,
+        h('button', { type: 'button', class: 'secondary', onclick: decide('reject', () => ({ reason: reason.value.trim() })) }, 'Reject draft'))),
+    result]
+}
+
 // US-47: how Gemini split the notes into topics, shown as soon as it has (while clips are still being made).
 function topicsPanel(topics) {
   if (!topics?.length) return null
@@ -174,9 +255,6 @@ async function courseScreen(courseId) {
     onchange: (e) => upload(course.course_id, [...e.target.files], status) })
   const groups = {}
   for (const c of clips) (groups[c.objective_id] ??= []).push(c)
-  const reviewer = h('input', { id: 'reviewer', class: 'field', maxlength: '120', placeholder: 'Your name' })
-  const checks = Object.fromEntries(['clips', 'questions', 'sources'].map((name) =>
-    [name, h('input', { type: 'checkbox', id: `check-${name}` })]))
   mount(app,
     h('a', { href: '#', class: 'back-link' }, '← Courses'),
     h('h1', {}, course.title),
@@ -196,23 +274,13 @@ async function courseScreen(courseId) {
     topicsPanel(view.topics),
     draft && h('section', { class: 'panel' },
       h('h2', {}, '3. Review draft'),
-      h('p', { class: 'note' }, `${draft.clips.length} clips and ${draft.questions.length} questions are private until you publish. Watch each clip and check the questions and source quotes.`),
+      h('p', { class: 'note' }, `Draft made ${when(draft.created_at)}: ${draft.clips.length} clips and ${draft.questions.length} questions, private until you publish. ${clips.length ? 'Students keep the published class until then.' : ''}`),
+      completenessTable(draft.completeness),
+      h('p', { class: 'note' }, 'Watch each clip and check each question and source quote. A quote from a PDF is not checked automatically: compare it with the page it cites. An automated check cannot prove the content is correct.'),
       draft.clips.map((c) => clipCard(c, course.course_id, true)),
       draft.questions.map((q) => questionCard(q, course.course_id, true)),
-      h('h3', {}, 'Review before publishing'),
-      h('label', { for: 'reviewer', class: 'field-label' }, 'Reviewer name'), reviewer,
-      h('label', {}, checks.clips, ' I watched every clip, including captions and narration.'),
-      h('label', {}, checks.questions, ' I checked every question, answer, and feedback.'),
-      h('label', {}, checks.sources, ' I checked every source quote against the uploaded notes, including PDFs.'),
-      h('button', { type: 'button', class: 'primary', onclick: async () => {
-        try {
-          await call('POST', `/teacher/courses/${course.course_id}/publish`, { body: {
-            reviewer: reviewer.value.trim(), checks: Object.fromEntries(Object.entries(checks).map(([key, input]) => [key, input.checked]))
-          } })
-          route()
-        }
-        catch (err) { err.status === 401 ? fail(err) : alert(err.message) }
-      } }, 'Publish reviewed class')),
+      reviewPanel(course, draft)),
+    reviewHistory(view.review_events),
     h('section', {},
       h('h2', {}, 'Published clips'),
       h('p', { class: 'note' }, clips.length ? `${clips.length} clips are live for your class. Delete any you don’t want students to see.` : 'No clips published yet.'),

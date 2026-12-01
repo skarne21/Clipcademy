@@ -25,6 +25,12 @@ AUTH = {'Authorization': f'Bearer {TOKEN}'}
 REVIEW = {'reviewer': 'Test Teacher', 'checks': {'clips': True, 'questions': True, 'sources': True}}
 
 
+def reviewed(app, course_id, review=REVIEW):
+    """REVIEW for the draft the teacher sees now (B3: approve and reject quote the draft's hash)."""
+    view = call(app, 'GET', f'/teacher/courses/{course_id}', headers=AUTH)[2]
+    return {**review, 'draft_hash': (view.get('draft') or {}).get('hash')}
+
+
 def call(app, method, path, body=None, headers=None, raw=None, length=None):
     data = raw if raw is not None else (b'' if body is None else json.dumps(body).encode())
     env = {'REQUEST_METHOD': method, 'PATH_INFO': path, 'CONTENT_LENGTH': str(len(data) if length is None else length),
@@ -118,7 +124,7 @@ class Platform(unittest.TestCase):
         status, _, job = call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
         self.assertEqual(status, 202, job)
         self.worker.run_next()
-        status, _, body = call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", REVIEW, AUTH)
+        status, _, body = call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", reviewed(self.app, course['course_id']), AUTH)
         self.assertEqual(status, 200, body)
         return course
 
@@ -252,7 +258,7 @@ class Jobs(Platform):
         call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
         self.worker.run_next()
         self.assertEqual(before, {c['clip_id'] for c in self.view(course['course_id'])['clips']})
-        call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", REVIEW, AUTH)
+        call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", reviewed(self.app, course['course_id']), AUTH)
         view = self.view(course['course_id'])
         self.assertEqual(len(view['clips']), 2)
         self.assertFalse(before & {c['clip_id'] for c in view['clips']})

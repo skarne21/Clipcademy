@@ -3,8 +3,9 @@
 Teacher routes need `Authorization: Bearer <CLIPCADEMY_TEACHER_TOKEN>`. Everything lives in one
 SQLite file and one folder per course under the data directory (a mounted disk in production).
 """
-import hmac
 import copy
+import hashlib
+import hmac
 import importlib.util
 import json
 import logging
@@ -50,9 +51,26 @@ def now():
 
 
 class HttpError(Exception):
-    def __init__(self, status, field, message):
+    def __init__(self, status, field, message, code=None):
         super().__init__(message)
-        self.status, self.field, self.message = status, field, message
+        self.status, self.field, self.message, self.code = status, field, message, code
+
+
+MAX_REVIEW_SECONDS = 7 * 24 * 3600
+DECISIONS = ('approved', 'rejected')
+
+
+def _review_seconds(value):
+    """Time the teacher spent on the review page, as the browser measured it; anything implausible is dropped."""
+    return value if type(value) is int and 0 <= value <= MAX_REVIEW_SECONDS else None
+
+
+def _seconds_between(start, end):
+    try:
+        fmt = '%Y-%m-%dT%H:%M:%SZ'
+        return int((datetime.strptime(end, fmt) - datetime.strptime(start, fmt)).total_seconds())
+    except (TypeError, ValueError):
+        return None
 
 
 class AttemptCache(OrderedDict):
@@ -114,6 +132,10 @@ class CourseStore:
                 CREATE TABLE IF NOT EXISTS course_progress (course_id TEXT NOT NULL, version INTEGER NOT NULL,
                     session_id TEXT NOT NULL, objective_id TEXT NOT NULL, state TEXT NOT NULL,
                     updated_at TEXT NOT NULL, PRIMARY KEY (course_id, version, session_id, objective_id));
+                CREATE TABLE IF NOT EXISTS review_events (review_id TEXT PRIMARY KEY, course_id TEXT NOT NULL,
+                    draft_hash TEXT NOT NULL, decision TEXT NOT NULL, reviewer TEXT NOT NULL, checks TEXT NOT NULL,
+                    corrections TEXT NOT NULL, reason TEXT NOT NULL, review_seconds INTEGER,
+                    upload_to_decision_seconds INTEGER, version INTEGER, decided_at TEXT NOT NULL);
             """)
 
     def q(self, sql, args=()):
@@ -252,20 +274,86 @@ class CourseStore:
         rows = self.q('SELECT content, preview_key, created_at FROM drafts WHERE course_id = ?', (course_id,))
         if not rows:
             return None
+        # B3: the hash names exactly the content the teacher reviewed; approve/reject must quote it.
+        draft_hash = hashlib.sha256(f"{rows[0]['created_at']}\n{rows[0]['content']}".encode()).hexdigest()
         return {**json.loads(rows[0]['content']), 'preview_key': rows[0]['preview_key'],
-                'created_at': rows[0]['created_at']}
+                'created_at': rows[0]['created_at'], 'hash': draft_hash}
 
-    def publish_draft(self, course_id, reviewer, checks):
+    def _current_draft(self, course_id, draft_hash):
+        draft = self.draft(course_id)
+        if not draft:
+            raise HttpError(409, 'draft', 'there is no draft to review', code='NO_DRAFT')
+        if not isinstance(draft_hash, str) or not hmac.compare_digest(draft_hash, draft['hash']):
+            raise HttpError(409, 'draft_hash', 'this draft changed after you opened it; reload and review the new draft',
+                            code='REVIEW_STALE')
+        return draft
+
+    def _record_review(self, course_id, draft_hash, decision, reviewer, checks, corrections, reason, review_seconds,
+                       version):
+        first_upload = self.q('SELECT MIN(uploaded_at) AS at FROM materials WHERE course_id = ?', (course_id,))
+        decided = now()
+        self.db.execute('INSERT INTO review_events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                        (secrets.token_hex(8), course_id, draft_hash, decision, reviewer, json.dumps(checks),
+                         corrections, reason, _review_seconds(review_seconds),
+                         _seconds_between(first_upload[0]['at'] if first_upload else None, decided), version, decided))
+
+    @staticmethod
+    def _reviewer(reviewer):
         if not isinstance(reviewer, str) or not 1 <= len(reviewer.strip()) <= 120:
             raise HttpError(400, 'reviewer', 'enter the name of the person who reviewed this class')
+        return reviewer.strip()
+
+    @staticmethod
+    def _text(value, field, limit=2000):
+        if value is None:
+            return ''
+        if not isinstance(value, str) or len(value) > limit:
+            raise HttpError(400, field, f'must be text of at most {limit} characters')
+        return value.strip()
+
+    def publish_draft(self, course_id, reviewer, checks, draft_hash=None, corrections=None, review_seconds=None):
+        reviewer = self._reviewer(reviewer)
         if not isinstance(checks, dict) or any(checks.get(item) is not True for item in ('clips', 'questions', 'sources')):
             raise HttpError(400, 'checks', 'review every clip, question, and source quote before publishing')
+        corrections = self._text(corrections, 'corrections')
         with self.lock:
-            draft = self.draft(course_id)
-            if not draft or not draft['clips'] or not draft['questions']:
+            draft = self._current_draft(course_id, draft_hash)
+            if not draft['clips'] or not draft['questions']:
                 raise HttpError(409, 'draft', 'there is no complete draft to publish')
             self.replace_content(course_id, draft['questions'], draft['clips'], clear_draft=True,
-                                 reviewer=reviewer.strip(), checks=checks)
+                                 reviewer=reviewer, checks=checks)
+            with self.db:
+                self._record_review(course_id, draft['hash'], 'approved', reviewer, checks, corrections, '',
+                                    review_seconds, self.course_version(course_id))
+
+    def reject_draft(self, course_id, reviewer, reason, draft_hash=None, corrections=None, review_seconds=None):
+        """B3: discard a draft the teacher will not publish. The published class, if any, stays live."""
+        reviewer = self._reviewer(reviewer)
+        reason = self._text(reason, 'reason')
+        if not reason:
+            raise HttpError(400, 'reason', 'say why this draft is rejected, so the next draft can fix it')
+        corrections = self._text(corrections, 'corrections')
+        with self.lock:
+            draft = self._current_draft(course_id, draft_hash)
+            with self.db:
+                self.db.execute('DELETE FROM drafts WHERE course_id = ?', (course_id,))
+                self._record_review(course_id, draft['hash'], 'rejected', reviewer, {}, corrections, reason,
+                                    review_seconds, None)
+
+    def review_events(self, course_id, limit=10):
+        rows = self.q('SELECT decision, reviewer, checks, corrections, reason, review_seconds, '
+                      'upload_to_decision_seconds, version, decided_at FROM review_events WHERE course_id = ? '
+                      'ORDER BY decided_at DESC, rowid DESC LIMIT ?', (course_id, limit))
+        return [{**r, 'checks': json.loads(r['checks'])} for r in rows]
+
+    def all_progress(self, course_id, version, session_id):
+        rows = self.q('SELECT objective_id, state FROM course_progress WHERE course_id = ? AND version = ? '
+                      'AND session_id = ?', (course_id, version, session_id))
+        return {r['objective_id']: json.loads(r['state']) for r in rows}
+
+    def clear_progress(self, course_id, version, session_id, objective_id):
+        self.x('DELETE FROM course_progress WHERE course_id = ? AND version = ? AND session_id = ? AND objective_id = ?',
+               (course_id, version, session_id, objective_id))
 
     def add_clip(self, course_id, script, record, label):
         clip_id = secrets.token_hex(8)
@@ -373,6 +461,47 @@ def lesson(store, course_id, objective_id):
                            for c in d['choices']}}
            for q, d in data.items()}
     return packet, key, {q: {'objective_id': objective_id} for q in data}
+
+
+def completeness(questions, clips):
+    """B3: what a draft has per topic, and what is missing, so the teacher sees gaps before approving."""
+    out = {}
+    for script, record, label in clips:
+        o = out.setdefault(script['objective_id'], {'objective_id': script['objective_id'], 'label': label or '',
+                                                    'intro_clips': 0, 'followup_clips': [], 'required_questions': 0,
+                                                    'retry_questions': 0, 'misconceptions': set(), 'problems': []})
+        o['label'] = o['label'] or label or ''
+        if script['variant_id'].startswith('intro'):
+            o['intro_clips'] += 1
+        else:
+            o['followup_clips'].append(script['variant_id'])
+        if not record.get('captions_file'):
+            o['problems'].append(f"{script['variant_id']} has no captions")
+        if not (record.get('transcript') or script['scenes'][0].get('narration')):
+            o['problems'].append(f"{script['variant_id']} has no transcript")
+    for q in questions:
+        o = out.setdefault(q['objective_id'], {'objective_id': q['objective_id'], 'label': q.get('objective_label', ''),
+                                               'intro_clips': 0, 'followup_clips': [], 'required_questions': 0,
+                                               'retry_questions': 0, 'misconceptions': set(), 'problems': []})
+        if q.get('role', 'required') == 'retry':
+            o['retry_questions'] += 1
+        else:
+            o['required_questions'] += 1
+        o['misconceptions'].update(m for m in (q.get('misconceptions') or {}).values() if m)
+        if not q.get('source_refs'):
+            o['problems'].append(f"question “{q.get('prompt', '')[:60]}” has no source reference")
+    for o in out.values():
+        if not o['intro_clips']:
+            o['problems'].append('no intro clip')
+        if not o['required_questions']:
+            o['problems'].append('no required question')
+        for m in sorted(o['misconceptions']):
+            missing = [v for v in (f'{m}_followup', f'{m}_followup_2') if v not in o['followup_clips']]
+            if missing:
+                o['problems'].append(f"mistake “{m}” is missing {', '.join(missing)} (students get text feedback instead)")
+        o['misconceptions'] = len(o['misconceptions'])
+        o['followup_clips'] = len(o['followup_clips'])
+    return list(out.values())
 
 
 def topics_view(path):
@@ -527,7 +656,8 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
         draft_out = None
         if draft:
             preview_key = draft['preview_key']
-            draft_out = {'created_at': draft['created_at'],
+            draft_out = {'created_at': draft['created_at'], 'hash': draft['hash'],
+                         'completeness': completeness(draft['questions'], draft['clips']),
                          'clips': [clip_view({'clip_id': f'draft-{i}', 'course_id': cid, 'topic_id': script['topic_id'],
                                               'objective_id': script['objective_id'], 'objective_label': label,
                                               'variant_id': script['variant_id'], 'script': json.dumps(script),
@@ -537,7 +667,7 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
                                                        'objective_label': q.get('objective_label', ''),
                                                        'data': json.dumps(q)}) for q in draft['questions']]}
         return 200, {'course': course, 'share_path': f"/class.html#{course['join_code']}",
-                     'draft': draft_out, 'review': store.review(cid),
+                     'draft': draft_out, 'review': store.review(cid), 'review_events': store.review_events(cid),
                      'materials': store.materials(cid), 'job': job_view(store.latest_job(cid)),
                      'topics': topics_view(courses_root / cid / 'breakdown.json'),
                      'clips': [clip_view(r) for r in store.clips(cid)],
@@ -616,6 +746,33 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
             course_attempts[attempt_id] = (copy.deepcopy(body), copy.deepcopy(result))
         return 200, result
 
+    def student_session(environ, code):
+        """The published course and this browser's session, for the progress snapshot and restart routes."""
+        course = store.course_by_code(code or '')
+        if not course:
+            raise HttpError(404, 'code', 'no class with that code')
+        body = read_json(environ)
+        if body.get('version') != store.course_version(course['course_id']):
+            raise HttpError(409, 'course_version', 'this class was updated; reload it to start the new version')
+        if not grading.is_uuid(body.get('session_id')):
+            raise HttpError(400, 'session_id', 'must be a UUID for this browser session')
+        return course, body
+
+    def progress_snapshot(environ, code):
+        """B1: the server's grading state for each topic, so a refresh or a second tab resumes where grading is."""
+        course, body = student_session(environ, code)
+        return 200, {'version': body['version'],
+                     'objectives': store.all_progress(course['course_id'], body['version'], body['session_id'])}
+
+    def restart(environ, code):
+        """B1: start one topic again for this session (after Complete or Needs review), on the server too."""
+        course, body = student_session(environ, code)
+        objective_id = str(body.get('objective_id') or '')
+        if not lesson(store, course['course_id'], objective_id):
+            raise HttpError(400, 'objective_id', 'unknown objective in this class')
+        store.clear_progress(course['course_id'], body['version'], body['session_id'], objective_id)
+        return 200, {'objective_id': objective_id, 'remediation_state': {}}
+
     def serve_media(environ, start_response, path):
         parts = path.split('/')
         if len(parts) == 4 and COURSE_ID.match(parts[2]) and MEDIA_NAME.match(parts[3]) \
@@ -649,7 +806,14 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
             if len(rest) == 3 and rest[0] == 'courses' and rest[2] == 'publish' and method == 'POST':
                 course_or_404(rest[1])
                 body = read_json(environ)
-                store.publish_draft(rest[1], body.get('reviewer'), body.get('checks'))
+                store.publish_draft(rest[1], body.get('reviewer'), body.get('checks'), body.get('draft_hash'),
+                                    body.get('corrections'), body.get('review_seconds'))
+                return teacher_course(rest[1])
+            if len(rest) == 3 and rest[0] == 'courses' and rest[2] == 'reject' and method == 'POST':
+                course_or_404(rest[1])
+                body = read_json(environ)
+                store.reject_draft(rest[1], body.get('reviewer'), body.get('reason'), body.get('draft_hash'),
+                                   body.get('corrections'), body.get('review_seconds'))
                 return teacher_course(rest[1])
             if len(rest) == 4 and rest[0] == 'courses' and rest[2] in ('clips', 'questions') and method == 'DELETE':
                 course_or_404(rest[1])
@@ -660,6 +824,10 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
                 return student_course(parts[1])
             if len(parts) == 3 and parts[2] == 'attempts' and method == 'POST':
                 return attempt(environ, parts[1])
+            if len(parts) == 3 and parts[2] == 'progress' and method == 'POST':
+                return progress_snapshot(environ, parts[1])
+            if len(parts) == 3 and parts[2] == 'restart' and method == 'POST':
+                return restart(environ, parts[1])
         raise HttpError(404, 'path', f'no endpoint at {method} {path}')
 
     def application(environ, start_response):
@@ -672,7 +840,8 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
         try:
             status, body = route(method, path, environ)
         except HttpError as e:
-            status, body = e.status, {'error': {'field': e.field, 'message': e.message}}
+            status, body = e.status, {'error': {'field': e.field, 'message': e.message,
+                                                **({'code': e.code} if e.code else {})}}
         except Exception:
             LOG.exception('course_request_failed method=%s path=%s', method, path)
             status, body = 500, {'error': {'field': 'server', 'message': 'the server could not finish this request'}}

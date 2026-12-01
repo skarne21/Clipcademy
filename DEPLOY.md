@@ -82,8 +82,9 @@ Any host that runs a Docker image **and** gives it a persistent disk works:
 1. **Teacher:** opens the home page (`/`), signs in with the teacher password and creates a course.
 2. **Teacher:** uploads notes (PDF, .txt or .md, up to 18 MB each) and presses **Make clips**.
 3. **The worker:** Gemini plans and writes clips and questions, ElevenLabs voices them and Remotion renders them. The page shows progress, typically a few minutes.
-4. **Teacher:** shares the class link. Clips and questions are live as soon as the job finishes; the teacher can watch them all and delete any they don't want students to see.
-5. **Students:** open the class link (or type the 6-character class code on the home page), watch a topic's clips and answer its questions from memory. As in the biology app, a wrong answer plays a short follow-up clip for that mistake and then a new question; missing the same idea again plays a second, differently explained clip. After two follow-ups the topic ends in **Needs review** with the key points to go over.
+4. **Teacher:** reviews the **private draft**. The page lists what each topic contains and any gaps (a missing follow-up clip, a question without a source). The teacher watches every clip, checks every question and every source quote (PDF quotes by hand, against the cited page), then either **publishes** it with their name, or **rejects** it with a reason. Students never see a draft. If a newer draft replaced the one on screen, publish and reject are refused and the page asks the teacher to review the new one. Each decision records the reviewer, the checklist, any corrections, the review time, and the time from upload to decision.
+5. **Teacher:** shares the class link once a draft is published. The previously published class stays live while a new draft is made and reviewed, and after a draft is rejected.
+6. **Students:** open the class link (or type the 6-character class code on the home page) and answer each topic's question **from memory first**. A short lesson clip is optional from the question screen and returns to the same question with the chosen answer and confidence still selected. A wrong answer shows feedback on the chosen answer, then a short follow-up clip for that mistake and a new question; missing the same idea again plays a second, differently explained clip. After two follow-ups the topic ends in **Needs review** with the key points to go over. If a clip can't play, the page says **Clip unavailable**, shows the explanation as text, and keeps the next question available.
 
 ## Costs
 
@@ -96,7 +97,28 @@ Rough figures; check current prices.
 ## Limits to know
 
 - **One shared teacher password:** there are no individual teacher accounts.
-- **Students are anonymous:** there are no student accounts. Each topic's progress is saved in that browser only, so it doesn't follow a student to another device.
+- **Students are anonymous:** there are no student accounts. The server holds each browser session's grading state and the page re-reads it on load, but the session lives in that browser: clearing site data or switching device starts over, and the class page says so.
 - **Five scene types:** steps, compare, flow, term, myth/fact. Subjects that need real diagrams (circuits, maps, anatomy) would need new scene types.
-- **No review step:** Gemini's clips and questions reach students without a person checking them first. Each clip lists its sources on screen, and the teacher can delete a bad one.
+- **Review is a person's job:** the automated checks catch missing pieces and unquoted sources, not factual errors. Only the teacher's review stands between a generated draft and students.
 - **One machine:** the worker runs inside the web container. For many teachers at once, run more workers or move rendering to a job service (Cloud Run Jobs, Remotion Lambda).
+
+## Showcase demo
+
+A fixed sample class for visitors, seeded from the biology clips already in the repository. It makes **no Gemini or ElevenLabs call** and needs no API keys. Use a separate, demo-only data folder so visitor activity never touches real classes.
+
+```sh
+cd web && npm ci && npm run build && cd ..
+python3 learning/demo.py reset --data /data-demo --reviewer "Name of the person who reviewed the sample content"
+CLIPCADEMY_DATA=/data-demo CLIPCADEMY_TEACHER_TOKEN=... python3 learning/server.py
+python3 learning/preflight.py --url http://localhost:8000 --code TRYME2 --data /data-demo --json smoke.json
+cd web && APP=http://localhost:8000 node e2e/showcase.mjs
+```
+
+- `demo.py reset` deletes and re-seeds **only** the demo course (`showcase_demo`, class code `TRYME2` by default; `--code` picks another). Run it between visitors or at the start of the session. It refuses to run without `--reviewer`, because the class is presented as teacher-reviewed. The biology content audit (`Context/content-audit.csv`) still has rows pending review, so the named reviewer must actually check the sample before the showcase.
+- `preflight.py` checks the pages, that teacher routes need the password, the class route, every published clip with a byte-range request, every caption file, and (with `--data`) that the data folder exists, is writable, holds the database and has free space. Each failure prints what to do. It never prints keys or the teacher password.
+- `e2e/showcase.mjs` walks the visitor path on that server at 320 px width with reduced motion: question first, wrong answer, feedback, follow-up clip (it must load), fresh retry, next question.
+- Record the commit SHA, deployed URL, build ID, class code and smoke result with `python3 learning/release_record.py` (see [planning/RELEASE_RUNBOOK.md](planning/RELEASE_RUNBOOK.md)).
+
+## Backups and restore
+
+`learning/backup.py` snapshots the databases (with SQLite's online backup) and all course media into one archive, and restores it into a new folder with a hash and integrity check. Steps, the restore rehearsal and the release record are in [planning/RELEASE_RUNBOOK.md](planning/RELEASE_RUNBOOK.md).
