@@ -34,6 +34,12 @@ Done (`web/src/platform/class.js`, `learning/courses.py`; tests `web/e2e/class-l
 Waiting on Member A: exactly three questions per lecture (generation, A4), a set-level flow across lectures, and the
 two-cycle `needs_review` rule not dropping remaining required questions (grading state, A2).
 
+## Teacher view of class progress (US-61): done
+
+`GET /teacher/courses/<id>/progress` and a Class progress panel on the teacher page: students joined and answering,
+per-topic status counts, first-try correct rate, mistakes chosen, answers by confidence, and anonymous students in join
+order. Built test-first (red `2a11d36`, green `d3cd19c`).
+
 ## B2. Due set and teacher prompt: not started
 
 Member A's sessions now exist, but set IDs and due-set APIs are still open in Member A's issue #98

@@ -246,3 +246,32 @@ Results on the merged branch: learning 236 tests pass; `video/course` 93 pass; `
 `teacher-review.mjs` pass; against a real server with the seeded demo, `preflight.py` passed 12/12, `showcase.mjs`
 passed, and a teacher signed in with the cookie session and saw the demo's review history.
 
+## US-61: teacher view of class progress
+
+Built test-first. User story US-61 and its tests were committed alone in `2a11d36` (`test(US-61): cover the teacher's
+class progress report`). Against that commit:
+
+- All 9 API tests in `learning/test_teacher_progress.py` failed: the route did not exist, so requests returned 404
+  (`no endpoint at GET /teacher/courses/<id>/progress`) or the tests hit `KeyError` on the missing report fields.
+- `web/e2e/teacher-progress.mjs` failed waiting for the "Class progress" section on the teacher page.
+
+Review of the tests before the red commit: three tests first passed against the missing route for the wrong reason
+(any unknown teacher path returns 401 without sign-in and 404 with it, and an error body contains no secrets). They
+were tightened to also require a 200 report, the `course_id` 404 field, and two listed students, and then failed as
+expected.
+
+Green: `d3cd19c` (`feat(US-61): show teachers how their class is doing`):
+
+- `learning/test_teacher_progress.py`: 9 tests pass; the learning suite has 267 tests, all passing.
+- `web/e2e/teacher-progress.mjs`, `teacher-review.mjs` (now mocks the progress request), `class-loop.mjs`, `home.mjs`:
+  pass. `video/course` tests and the 25-case benchmark pass.
+- Real server: on the seeded demo class with three answering students and one idle student, the teacher page showed
+  4 joined / 3 answered, the topic counts, the most-chosen mistake, "Sure but wrong: 3", and each student's status.
+
+Design notes from the tests: mistakes are counted from the answer key rather than the attempt result, because the
+grading result carries no misconception on the answer that ends in Needs review; a restarted topic counts by its
+current state while its earlier answers still count; mistakes without a teacher-facing label (the demo course has no
+topic breakdown) are shown with underscores replaced by spaces.
+
+**Review of the generated tests by a team member: pending.**
+
