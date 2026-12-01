@@ -764,7 +764,7 @@ Evidence: `learning/test_course_loop.py`; `web/e2e/class-loop.mjs`; `npm run bui
 
 > As a student, I want every topic to start on its question, to come back from a lesson clip to the same question with my choices kept, and to carry on when my saved progress is lost, another tab moved on, or a clip will not play, so that I always practise recall first and never lose my place or get stuck.
 
-Requirement R1 · Hypotheses H1, H2 · Owner Team Member B · Status **in progress**
+Requirement R1 · Hypotheses H1, H2 · Owner Team Member B · Status **in progress** · GitHub issue [#102](https://github.com/skarne21/Clipcademy/issues/102)
 
 Acceptance criteria:
 
@@ -783,7 +783,7 @@ Evidence: learning/test_pilot_review_and_progress.py (Progress); web/e2e/class-l
 
 > As a teacher, I want to see what a draft contains and what is missing, to approve or reject it, and to be stopped if the draft changed while I was reviewing, so that only the content I actually checked reaches students, and review time is measured.
 
-Requirement R5 · Hypotheses H2 · Owner Team Member B · Status **built**
+Requirement R5 · Hypotheses H2 · Owner Team Member B · Status **built** · GitHub issue [#103](https://github.com/skarne21/Clipcademy/issues/103)
 
 Acceptance criteria:
 
@@ -799,7 +799,7 @@ Evidence: learning/test_pilot_review_and_progress.py (Review); web/e2e/teacher-r
 
 > As a presenter, I want a sample class with a fixed code that I can reset between visitors without any AI calls, and one command that checks the server, every clip and the disk, so that guests can try ClipCademy at the showcase and I know it works before they arrive.
 
-Requirement R8 · Hypotheses H1 · Owner Team Member B · Status **built**
+Requirement R8 · Hypotheses H1 · Owner Team Member B · Status **built** · GitHub issue [#104](https://github.com/skarne21/Clipcademy/issues/104)
 
 Acceptance criteria:
 
@@ -816,7 +816,7 @@ Evidence: learning/test_showcase.py; web/e2e/showcase.mjs (CI showcase step); ma
 
 > As a maintainer, I want every build to produce a release record, a tested backup and restore, and a table of grading transitions, so that a release is reproducible, a bad deploy can be undone, and no gate is silently skipped.
 
-Requirement R8 · Hypotheses H1 · Owner Team Member B · Status **in progress**
+Requirement R8 · Hypotheses H1 · Owner Team Member B · Status **in progress** · GitHub issue [#105](https://github.com/skarne21/Clipcademy/issues/105)
 
 Acceptance criteria:
 
@@ -833,7 +833,7 @@ Evidence: learning/test_release.py; learning/release_record.py; planning/RELEASE
 
 > As a team, I want the pilot's preregistration, content review packet, data inventory, business case and readout drafted from the spec, so that recruitment waits until every human gate is decided and the pilot ends with evidence, not impressions.
 
-Requirement R6 · Hypotheses H2, H3 · Owner Team Member B · Status **in progress**
+Requirement R6 · Hypotheses H2, H3 · Owner Team Member B · Status **in progress** · GitHub issue [#106](https://github.com/skarne21/Clipcademy/issues/106)
 
 Acceptance criteria:
 
