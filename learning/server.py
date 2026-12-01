@@ -73,7 +73,8 @@ def make_server_app(data_dir, web_dist, teacher_token, pipeline=None, start_work
                              video_app=biology._load_video_app())
     store = courses.CourseStore(data_dir / 'courses.db')
     worker = course_worker.Worker(store, data_dir, pipeline, autostart=start_worker)
-    platform = courses.make_courses_app(store, data_dir, teacher_token, worker)
+    platform = courses.make_courses_app(store, data_dir, teacher_token, worker,
+                                        allowed_origins=_env_list('CLIPCADEMY_ALLOWED_ORIGINS'))
     find, serve = static_app(web_dist)
 
     def application(environ, start_response):

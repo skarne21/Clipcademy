@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from test_courses import Platform, call, AUTH, reviewed
+from test_courses import Platform, call, AUTH
 from test_grading import attempt
 from grading import GradingError, grade
 
@@ -21,9 +21,11 @@ class FailedRegenerate(Platform):
         self.assertEqual(self.view(course['course_id'])['job']['status'], 'failed')
         self.assertEqual(after, before)
 
-    def test_partial_render_swaps_together_after_all_rendering(self):
+    def test_partial_render_fails_the_draft_and_keeps_the_active_class(self):
         course = self.generated()
         original = self.pipeline.render
+        before = call(self.app, 'GET', f"/courses/{course['join_code']}")[2]
+        active_before = self.store.active_version_id(course['course_id'])
         calls = []
 
         def fail_one(script, root):
@@ -38,12 +40,11 @@ class FailedRegenerate(Platform):
         call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
         self.worker.run_next()
         view = self.view(course['course_id'])
-        self.assertEqual(view['job']['status'], 'done')
-        self.assertEqual(len(view['clips']), 2)
-        self.assertEqual(len(view['draft']['clips']), 1)
-        self.assertEqual(len(view['job']['report']['skipped']), 1)
-        self.assertEqual(call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", reviewed(self.app, course['course_id']), AUTH)[0], 200)
-        self.assertEqual(len(self.view(course['course_id'])['clips']), 1)
+        self.assertEqual(view['job']['status'], 'failed')
+        self.assertEqual(view['job']['error_code'], 'INCOMPLETE_DRAFT')
+        self.assertIsNone(view['draft'])
+        self.assertEqual(self.store.active_version_id(course['course_id']), active_before)
+        self.assertEqual(call(self.app, 'GET', f"/courses/{course['join_code']}")[2], before)
 
 
 class MalformedAttempts(unittest.TestCase):
@@ -87,8 +88,10 @@ class UploadBudget(Platform):
 
         course = self.new_course()
         cid = course['course_id']
-        self.upload(cid, 'one.pdf', b'%PDF' + b'a' * (courses.MAX_TOTAL_UPLOAD // 2))
-        self.upload(cid, 'two.pdf', b'%PDF' + b'b' * (courses.MAX_TOTAL_UPLOAD // 2))
+        prefix, suffix = b'%PDF-1.4\n1 0 obj << /Type /Page >>\n%', b'\n%%EOF\n'
+        payload_size = courses.MAX_TOTAL_UPLOAD // 2 - len(prefix) - len(suffix)
+        self.upload(cid, 'one.pdf', prefix + b'a' * payload_size + suffix)
+        self.upload(cid, 'two.pdf', prefix + b'b' * payload_size + suffix)
         status, _, body = call(self.app, 'POST', f'/teacher/courses/{cid}/generate', {}, AUTH)
         self.assertEqual(status, 413, body)
         self.assertIsNone(self.store.latest_job(cid))
@@ -103,14 +106,15 @@ class DraftPublication(Platform):
         return course
 
     def publish(self, course):
-        return call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", reviewed(self.app, course['course_id']), AUTH)
+        draft = self.view(course['course_id'])['draft']
+        return call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish", REVIEW,
+                    {**AUTH, 'If-Match': draft['manifest_hash']})
 
     def test_publish_requires_named_reviewer_and_checked_sources(self):
         course = self.make_draft()
         path = f"/teacher/courses/{course['course_id']}/publish"
         self.assertEqual(call(self.app, 'POST', path, {}, AUTH)[0], 400)
-        self.assertEqual(call(self.app, 'POST', path, {**reviewed(self.app, course['course_id']),
-                                                   'checks': {**REVIEW['checks'], 'sources': False}}, AUTH)[0], 400)
+        self.assertEqual(call(self.app, 'POST', path, {**REVIEW, 'checks': {**REVIEW['checks'], 'sources': False}}, AUTH)[0], 400)
         self.assertEqual(self.publish(course)[0], 200)
         self.assertEqual(self.view(course['course_id'])['review']['reviewer'], 'Test Teacher')
 
@@ -143,18 +147,21 @@ class DraftPublication(Platform):
         self.assertEqual(call(self.app, 'GET', path)[0], 404)
         self.assertEqual(call(self.app, 'GET', path, headers={'X-Preview': query.split('=', 1)[1]})[0], 200)
 
-    def test_old_student_session_gets_class_updated_error(self):
+    def test_old_student_session_stays_pinned_after_republish(self):
         course = self.make_draft()
         self.publish(course)
-        first = call(self.app, 'GET', f"/courses/{course['join_code']}")[2]
+        first = call(self.app, 'POST', f"/courses/{course['join_code']}/sessions", {})[2]
+        old_headers = {'X-Session-Token': first['session_token']}
+        old_view = call(self.app, 'GET', f"/courses/{course['join_code']}", headers=old_headers)[2]
         call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
         self.worker.run_next()
         self.publish(course)
-        second = call(self.app, 'GET', f"/courses/{course['join_code']}")[2]
-        self.assertGreater(second['version'], first['version'])
-        status, _, body = call(self.app, 'POST', f"/courses/{course['join_code']}/attempts",
-                               {'version': first['version']})
-        self.assertEqual((status, body['error']['field']), (409, 'course_version'))
+        second = call(self.app, 'POST', f"/courses/{course['join_code']}/sessions", {})[2]
+        new_view = call(self.app, 'GET', f"/courses/{course['join_code']}",
+                        headers={'X-Session-Token': second['session_token']})[2]
+        self.assertGreater(new_view['version'], old_view['version'])
+        self.assertEqual(call(self.app, 'GET', f"/courses/{course['join_code']}", headers=old_headers)[2]['version'],
+                         old_view['version'])
 
 
 class AccessAndErrors(Platform):

@@ -115,6 +115,8 @@ as shown. For live front-end changes, run `npm run dev` in `web/` (port 5173); i
 
 ## Tests
 
+The 25-case deterministic course-platform benchmark, including full input/output evidence and CI instructions, is in [benchmark/README.md](benchmark/README.md).
+
 ```sh
 pip install pytest
 python -m pytest learning video        # Python: learning service, course platform, renderer, course pipeline
@@ -151,6 +153,6 @@ Features are built test-first: the failing test is committed before the code tha
 - **One shared teacher password**, no individual teacher accounts. **Students are anonymous**; course progress is
   saved in their browser and held by the server for grading.
 - **Five scene types** (steps, compare, flow, term, myth/fact). Subjects that need real diagrams would need new ones.
-- **Notes must be PDF, .txt or .md**, up to 18 MB each and under 14 MB combined per course. Quotes from text files are
+- **Notes must be PDF (up to 100 pages), .txt or .md**, at most two files of up to 18 MB each and 24 MB combined per draft. Quotes from text files are
   checked word for word; quotes from PDFs require the teacher's manual check before Publish.
 - **One machine.** The worker runs inside the web container, one job at a time.

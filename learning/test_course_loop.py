@@ -4,6 +4,7 @@ graded by the MVP's rules (learning/grading.py). Written before the implementati
 The pipeline is a fake (no Gemini, ElevenLabs or Remotion); questions come from the real questions.py, fed a canned reply.
 """
 import json
+import hashlib
 import sys
 import unittest
 import uuid
@@ -14,7 +15,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / 'video' / 'course'))
 
 import fixtures  # noqa: E402
-from test_courses import AUTH, FakePipeline, Platform, call  # noqa: E402
+from test_courses import AUTH, REVIEW, FakePipeline, Platform, call  # noqa: E402
 from test_generate import FakeGemini  # noqa: E402
 from test_questions import with_misconceptions  # noqa: E402
 
@@ -22,9 +23,11 @@ from test_questions import with_misconceptions  # noqa: E402
 class LoopPipeline(FakePipeline):
     """Intro clips, four follow-up clips, 2 required questions and 4 retries for one objective."""
 
-    def generate(self, course_id, title, materials, courses_root, progress=None):
-        report = super().generate(course_id, title, materials, courses_root, progress)
+    def generate(self, course_id, title, materials, courses_root, progress=None, version_id=None):
+        report = super().generate(course_id, title, materials, courses_root, progress, version_id)
         base = Path(courses_root) / course_id
+        if version_id:
+            base = base / 'versions' / version_id
         for clip in fixtures.followup_clips():
             clip = {**clip, 'course_id': course_id}
             path = base / 'scripts' / f"{clip['topic_id']}.{clip['objective_id']}.{clip['variant_id']}.json"
@@ -47,17 +50,104 @@ class Loop(Platform):
         self.course = self.generated()
         self.code = self.course['join_code']
         self.version = call(self.app, 'GET', f'/courses/{self.code}')[2]['version']
-        self.session_id = str(uuid.uuid4())
+        status, _, self.session = call(self.app, 'POST', f'/courses/{self.code}/sessions', {})
+        self.assertEqual(status, 201, self.session)
+        self.session_id = self.session['session_id']
+        self.version_id = self.session['version_id']
+        self.session_headers = {'X-Session-Token': self.session['session_token']}
+        self.revision = 0
         self.state = {}
         self.q = lambda tail: f"{self.course['course_id']}-price_changes-{tail}"
+
+    def test_session_token_is_128_bits_and_only_its_hash_is_stored(self):
+        token = self.session['session_token']
+        self.assertRegex(token, r'^[0-9a-f]{32}$')
+        [row] = self.store.q('SELECT token_hash FROM course_sessions WHERE session_id = ?', (self.session_id,))
+        self.assertEqual(row['token_hash'], hashlib.sha256(token.encode()).hexdigest())
+        self.assertNotEqual(row['token_hash'], token)
+
+    def test_attempt_requires_the_session_token(self):
+        body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes', 'question_id': self.q('q1'),
+                'selected_choice_id': 'A', 'remediation_state': {}, 'version': self.version,
+                'version_id': self.version_id,
+                'session_id': self.session_id, 'confidence': 'sure', 'expected_revision': 0}
+        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)
+        self.assertEqual(status, 401)
+        self.assertEqual(result['error']['field'], 'session_token')
+
+    def test_attempt_requires_the_expected_revision(self):
+        body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes', 'question_id': self.q('q1'),
+                'selected_choice_id': 'A', 'remediation_state': {}, 'version': self.version,
+                'version_id': self.version_id,
+                'session_id': self.session_id, 'confidence': 'sure'}
+        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body, self.session_headers)
+        self.assertEqual(status, 400)
+        self.assertEqual(result['error']['field'], 'expected_revision')
+
+    def test_stale_revision_conflict_returns_safe_progress_snapshot(self):
+        self.assertEqual(self.answer('q1', 'A')[0], 200)
+        body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes', 'question_id': self.q('q2'),
+                'selected_choice_id': 'B', 'remediation_state': {}, 'version': self.version,
+                'version_id': self.version_id,
+                'session_id': self.session_id, 'confidence': 'sure', 'expected_revision': 0}
+        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body, self.session_headers)
+        self.assertEqual(status, 409)
+        self.assertEqual(result['error']['code'], 'STATE_CONFLICT')
+        self.assertEqual(result['error']['snapshot']['revision'], 1)
+        self.assertEqual(result['error']['snapshot']['remediation_state']['expected_question_id'], self.q('q2'))
+        self.assertNotIn('correct_choice_id', result['error']['snapshot'])
+
+    def test_existing_session_continues_on_its_pinned_version_after_republish(self):
+        self.assertEqual(self.answer('q1', 'A')[0], 200)
+        old_clip_ids = {row['clip_id'] for row in self.store.clips(self.course['course_id'])}
+        status, _, _ = call(self.app, 'POST', f"/teacher/courses/{self.course['course_id']}/generate", {}, AUTH)
+        self.assertEqual(status, 202)
+        self.worker.run_next()
+        draft = call(self.app, 'GET', f"/teacher/courses/{self.course['course_id']}", headers=AUTH)[2]['draft']
+        status, _, _ = call(self.app, 'POST', f"/teacher/courses/{self.course['course_id']}/publish", REVIEW,
+                             {**AUTH, 'If-Match': draft['manifest_hash']})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.store.course_version(self.course['course_id']), self.version + 1)
+        old_clips = self.store.clips(self.course['course_id'], version=self.version)
+        self.assertEqual(old_clip_ids, {row['clip_id'] for row in old_clips})
+        old_media = json.loads(old_clips[0]['record'])['video_file']
+        self.assertTrue((self.data / 'courses' / self.course['course_id'] / 'media' /
+                         self.version_id / old_media).is_file())
+        self.assertEqual(call(self.app, 'GET', f"/course-media/{self.course['course_id']}/{self.version_id}/{old_media}")[0], 200)
+        pinned = call(self.app, 'GET', f'/courses/{self.code}', headers=self.session_headers)
+        current = call(self.app, 'GET', f'/courses/{self.code}')
+        self.assertEqual(pinned[2]['version'], self.version)
+        self.assertEqual(current[2]['version'], self.version + 1)
+        status, result = self.answer('q2', 'B')
+        self.assertEqual(status, 200, result)
+        self.assertEqual(result['action'], 'complete')
+
+    def test_join_attempts_are_limited_per_ip(self):
+        for _ in range(19):  # setUp already recorded one successful join attempt from this test IP.
+            status, _, _ = call(self.app, 'POST', '/courses/UNKNOWN/sessions', {})
+            self.assertEqual(status, 404)
+        status, _, result = call(self.app, 'POST', '/courses/UNKNOWN/sessions', {})
+        self.assertEqual(status, 429)
+        self.assertEqual(result['error']['field'], 'join_limit')
+
+    def test_new_sessions_are_limited_per_ip(self):
+        for _ in range(9):  # setUp already created the first session from this test IP.
+            status, _, _ = call(self.app, 'POST', f'/courses/{self.code}/sessions', {})
+            self.assertEqual(status, 201)
+        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/sessions', {})
+        self.assertEqual(status, 429)
+        self.assertEqual(result['error']['field'], 'session_limit')
 
     def answer(self, question, choice, state=None, confidence='unsure'):
         body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes', 'question_id': self.q(question),
                 'selected_choice_id': choice, 'remediation_state': self.state if state is None else state,
-                'version': self.version, 'session_id': self.session_id, 'confidence': confidence}
-        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)
+                'version': self.version, 'version_id': self.version_id, 'session_id': self.session_id,
+                'confidence': confidence,
+                'expected_revision': self.revision}
+        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body, self.session_headers)
         if status == 200:
             self.state = result['remediation_state']
+            self.revision = result['revision']
         return status, result
 
     def test_student_view_splits_intros_followups_questions_and_retries(self):
@@ -121,16 +211,17 @@ class Loop(Platform):
     def test_answer_confidence_is_required_and_limited_to_supported_values(self):
         body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes', 'question_id': self.q('q1'),
                 'selected_choice_id': 'A', 'remediation_state': {}, 'version': self.version,
-                'session_id': self.session_id}
-        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)
+                'version_id': self.version_id,
+                'session_id': self.session_id, 'expected_revision': 0}
+        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body, self.session_headers)
         self.assertEqual(status, 400)
         self.assertEqual(result['error']['field'], 'confidence')
         body['confidence'] = 'certainly'
-        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)
+        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body, self.session_headers)
         self.assertEqual(status, 400)
         self.assertEqual(result['error']['field'], 'confidence')
         body['confidence'] = []
-        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)
+        status, _, result = call(self.app, 'POST', f'/courses/{self.code}/attempts', body, self.session_headers)
         self.assertEqual(status, 400)
         self.assertEqual(result['error']['field'], 'confidence')
 
@@ -145,11 +236,42 @@ class Loop(Platform):
     def test_same_attempt_sent_twice_gets_the_same_result(self):
         body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes', 'question_id': self.q('q1'),
                 'selected_choice_id': 'B', 'remediation_state': {}, 'version': self.version,
-                'session_id': self.session_id, 'confidence': 'guessed'}
-        status, _, first = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)
-        again = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)[2]
+                'version_id': self.version_id,
+                'session_id': self.session_id, 'confidence': 'guessed', 'expected_revision': 0}
+        status, _, first = call(self.app, 'POST', f'/courses/{self.code}/attempts', body, self.session_headers)
+        again = call(self.app, 'POST', f'/courses/{self.code}/attempts', body, self.session_headers)[2]
         self.assertEqual(status, 200, first)
         self.assertEqual(first, again)
+
+    def test_attempt_retry_survives_app_restart(self):
+        body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes', 'question_id': self.q('q1'),
+                'selected_choice_id': 'B', 'remediation_state': {}, 'version': self.version,
+                'version_id': self.version_id,
+                'session_id': self.session_id, 'confidence': 'guessed', 'expected_revision': 0}
+        status, _, first = call(self.app, 'POST', f'/courses/{self.code}/attempts', body, self.session_headers)
+        self.assertEqual(status, 200, first)
+
+        import courses
+        restarted = courses.make_courses_app(self.store, self.data, 'teacher-secret', self.worker, allow_legacy_bearer=True)
+        again = call(restarted, 'POST', f'/courses/{self.code}/attempts', body, self.session_headers)
+        self.assertEqual(again[0], 200)
+        self.assertEqual(again[2], first)
+
+    def test_reusing_attempt_id_with_changed_content_conflicts_after_restart(self):
+        body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes', 'question_id': self.q('q1'),
+                'selected_choice_id': 'B', 'remediation_state': {}, 'version': self.version,
+                'version_id': self.version_id,
+                'session_id': self.session_id, 'confidence': 'guessed', 'expected_revision': 0}
+        self.assertEqual(call(self.app, 'POST', f'/courses/{self.code}/attempts', body,
+                              self.session_headers)[0], 200)
+
+        import courses
+        restarted = courses.make_courses_app(self.store, self.data, 'teacher-secret', self.worker, allow_legacy_bearer=True)
+        changed = {**body, 'selected_choice_id': 'A'}
+        status, _, result = call(restarted, 'POST', f'/courses/{self.code}/attempts', changed, self.session_headers)
+        self.assertEqual(status, 409)
+        self.assertEqual(result['error']['field'], 'attempt_id')
+        self.assertEqual(result['error']['code'], 'ATTEMPT_ID_REUSED')
 
 
 class OlderCourse(Platform):
@@ -157,10 +279,14 @@ class OlderCourse(Platform):
         # Courses made before US-40/41 have no follow-ups; a wrong answer can't loop, so it shows the key points.
         course = self.generated()
         version = call(self.app, 'GET', f"/courses/{course['join_code']}")[2]['version']
+        session = call(self.app, 'POST', f"/courses/{course['join_code']}/sessions", {})[2]
         body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes',
                 'question_id': f"{course['course_id']}-price_changes-q1", 'selected_choice_id': 'B',
-                'remediation_state': {}, 'version': version, 'session_id': str(uuid.uuid4()), 'confidence': 'sure'}
-        status, _, result = call(self.app, 'POST', f"/courses/{course['join_code']}/attempts", body)
+                'remediation_state': {}, 'version': version, 'version_id': session['version_id'],
+                'session_id': session['session_id'], 'confidence': 'sure',
+                'expected_revision': 0}
+        status, _, result = call(self.app, 'POST', f"/courses/{course['join_code']}/attempts", body,
+                                 {'X-Session-Token': session['session_token']})
         self.assertEqual((status, result['action']), (200, 'needs_review'))
         self.assertEqual(result['feedback'], 'It falls when supply rises.')
 

@@ -96,9 +96,9 @@ class GeminiClient(unittest.TestCase):
             seen.update(url=url, headers=headers, body=json.loads(body))
             return {'candidates': [{'content': {'parts': [{'text': '{"ok": true}'}]}}]}
 
-        client = gemini.Gemini('secret', model='test-model', transport=transport)
+        client = gemini.Gemini('secret', model='gemini-3.8-flash', transport=transport)
         self.assertEqual(client.generate_json([gemini.text_part('hello')], system='be brief'), {'ok': True})
-        self.assertIn('models/test-model:generateContent', seen['url'])
+        self.assertIn('models/gemini-3.8-flash:generateContent', seen['url'])
         self.assertNotIn('secret', seen['url'])
         self.assertEqual(seen['headers']['x-goog-api-key'], 'secret')
         self.assertEqual(seen['body']['generationConfig']['responseMimeType'], 'application/json')
@@ -119,12 +119,19 @@ class GeminiClient(unittest.TestCase):
         client = gemini.Gemini('k', transport=lambda u, h, b: reply)
         self.assertEqual(client.generate_json([gemini.text_part('x')]), {'a': 1})
 
-    def test_default_model_is_the_pro_alias_that_survives_retirements(self):
-        # US-36: gemini-2.5-pro is refused for new keys; Google's alias always points at a current Pro model.
+    def test_default_model_is_an_exact_stable_model_id(self):
         import gemini
         from unittest import mock
         with mock.patch.dict('os.environ', {}, clear=True):
-            self.assertEqual(gemini.Gemini('k').model, 'gemini-pro-latest')
+            self.assertEqual(gemini.Gemini('k').model, gemini.PILOT_MODEL)
+            self.assertNotIn('latest', gemini.Gemini('k').model)
+
+    def test_moving_gemini_aliases_are_rejected(self):
+        import gemini
+        from unittest import mock
+        with mock.patch.dict('os.environ', {'GEMINI_MODEL': 'gemini-flash-latest'}, clear=True):
+            with self.assertRaisesRegex(ValueError, 'exact stable model ID'):
+                gemini.Gemini('k')
 
     def test_gemini_model_setting_still_overrides_the_default(self):
         import gemini

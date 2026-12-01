@@ -445,9 +445,11 @@ STORIES = [
       'Opening the lesson clip from a question and coming back keeps the chosen answer and confidence selected, also after a refresh.',
       'A missing follow-up clip, or a clip that fails to load, shows "Clip unavailable" with the explanation as text, and '
       'the retry question stays available.',
-      'On load and after a refused answer the page reads the server\'s grading state (`POST /courses/<code>/progress`) and '
-      'resumes where grading is, with a plain message; it never silently resets progress.',
-      'Restart clears the topic on the server too (`POST /courses/<code>/restart`), so a finished topic can be practised again.',
+      'On load and after a refused answer the page reads the server\'s grading state (`POST /courses/<code>/progress` with '
+      'the session token, or the STATE_CONFLICT snapshot) and resumes where grading is, with a plain message; it never '
+      'silently resets progress.',
+      'Restart clears the topic on the server too (`POST /courses/<code>/restart`) and moves its revision on, so a finished '
+      'topic can be practised again and a stale tab gets a conflict.',
       'The page says progress is tied to this browser and cannot be recovered after clearing data or switching device; '
       'the BIO101 alpha class is labelled as separate from pilot classes.',
       '(open, needs Member A grading state A2) Reaching needs_review does not drop the topic\'s remaining required questions.',
@@ -459,8 +461,8 @@ STORIES = [
      'R5', ['H2'], 'review', 'Team Member B', 'built',
      ['The draft shows, per topic, intro clips, required and retry questions, follow-up clips per mistake, and gaps '
       '(missing follow-up clips, captions, transcripts, sources).',
-      'Approve and reject quote the draft\'s hash; a review of a replaced draft returns 409 `REVIEW_STALE` and the page asks '
-      'the teacher to reload; nothing is published.',
+      'Approve and reject send the reviewed manifest hash in `If-Match` (Member A, A1); a review of a replaced draft returns '
+      '409 `REVIEW_STALE` and the page asks the teacher to reload; nothing is published.',
       'Reject needs a reviewer name and a reason, discards the draft, and leaves the published class unchanged.',
       'Each decision records reviewer, checklist, corrections, reason, review time measured in the tab, and time from first '
       'upload to decision, shown as review history.',
@@ -470,7 +472,8 @@ STORIES = [
      'a sample class with a fixed code that I can reset between visitors without any AI calls, and one command that '
      'checks the server, every clip and the disk', 'guests can try ClipCademy at the showcase and I know it works before they arrive',
      'R8', ['H1'], 'hosting', 'Team Member B', 'built',
-     ['`learning/demo.py reset` seeds class `TRYME2` from the rendered biology clips with no Gemini or ElevenLabs call, '
+     ['`learning/demo.py reset` seeds class `TRYME2` as a versioned, hash-checked course from the rendered biology clips '
+      'with no Gemini or ElevenLabs call, '
       'removes and re-seeds only the demo course, and refuses to run without a named reviewer or with a code another class uses.',
       'The demo goes through the same draft, hash and publish path as a teacher\'s class, so its review record names the reviewer.',
       '`learning/preflight.py` checks the pages, that teacher routes need the password, the class route, byte-range playback '

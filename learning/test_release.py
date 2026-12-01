@@ -32,22 +32,26 @@ class RestoreRehearsal(unittest.TestCase):
     def app(self, data):
         store = courses.CourseStore(data / 'courses.db')
         self.addCleanup(store.db.close)
-        return courses.make_courses_app(store, data, 'secret')
+        return courses.make_courses_app(store, data, 'secret', allow_legacy_bearer=True)
 
     def answer_once(self, app):
         course = call(app, 'GET', '/courses/TRYME2')[2]
         obj = course['objectives'][0]
-        session = str(uuid.uuid4())
-        call(app, 'POST', '/courses/TRYME2/attempts', {
+        session = call(app, 'POST', '/courses/TRYME2/sessions', {})[2]
+        headers = {'X-Session-Token': session['session_token']}
+        status, _, result = call(app, 'POST', '/courses/TRYME2/attempts', {
             'attempt_id': str(uuid.uuid4()), 'objective_id': obj['objective_id'],
-            'question_id': obj['questions'][0]['question_id'], 'selected_choice_id': 'A', 'remediation_state': {},
-            'version': course['version'], 'session_id': session, 'confidence': 'sure'})
-        return course, session
+            'question_id': obj['questions'][0]['question_id'], 'selected_choice_id': 'A',
+            'version': session['version'], 'version_id': session['version_id'], 'session_id': session['session_id'],
+            'confidence': 'sure', 'expected_revision': 0}, headers)
+        self.assertEqual(status, 200, result)
+        return course, headers
 
     def test_backup_restore_verify_and_serve_the_same_class(self):
         live = self.app(self.live)
-        course, session = self.answer_once(live)
-        before = call(live, 'POST', '/courses/TRYME2/progress', {'version': course['version'], 'session_id': session})[2]
+        course, headers = self.answer_once(live)
+        before = call(live, 'POST', '/courses/TRYME2/progress', {}, headers)[2]
+        self.assertEqual(before['objectives'][course['objectives'][0]['objective_id']]['revision'], 1)
         archive = self.root / 'snap.tar.gz'
         self.assertGreater(backup.backup(self.live, archive)['files'], 10)
         restored = self.root / 'restored'
@@ -55,8 +59,8 @@ class RestoreRehearsal(unittest.TestCase):
         self.assertTrue(result['ok'], result)
         copy = self.app(restored)
         self.assertEqual(call(copy, 'GET', '/courses/TRYME2')[2], course)
-        self.assertEqual(call(copy, 'POST', '/courses/TRYME2/progress',
-                              {'version': course['version'], 'session_id': session})[2], before)
+        self.assertEqual(call(copy, 'POST', '/courses/TRYME2/progress', {}, headers)[2], before,
+                         'the student session token and its progress survive the restore')
         clip = course['objectives'][0]['clips'][0]['video_url']
         self.assertEqual(call(copy, 'GET', clip)[0], 200)
 

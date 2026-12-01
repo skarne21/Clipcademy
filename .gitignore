@@ -8,3 +8,4 @@ video/.env
 # Course platform data (local runs)
 data/
 video/courses/
+benchmark/results.json

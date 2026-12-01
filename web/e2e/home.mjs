@@ -18,10 +18,13 @@ page.on('request', (req) => {
   const json = (status, body) => req.respond({ status, contentType: 'application/json', body: JSON.stringify(body) })
   if (path === '/courses/FJ65HA') return json(200, { title: 'Lecture 21-22', join_code: 'FJ65HA', objectives: [] })
   if (path.startsWith('/courses/')) return json(404, { error: { message: 'no class with that code' } })
-  if (path === '/teacher/courses') {
-    return req.headers().authorization === 'Bearer right-password'
-      ? json(200, { courses: [] }) : json(401, { error: { message: 'wrong or missing teacher password' } })
+  // Member A (A3): sign-in posts the password once and gets a cookie session plus a CSRF token.
+  if (path === '/teacher/session' && req.method() === 'POST') {
+    return JSON.parse(req.postData()).password === 'right-password'
+      ? json(200, { csrf_token: 'csrf-home-test', expires_at: '2099-01-01T00:00:00Z' })
+      : json(401, { error: { message: 'wrong teacher password' } })
   }
+  if (path === '/teacher/courses') return json(200, { courses: [] })
   req.continue()
 })
 const text = () => page.evaluate(() => document.body.innerText)
@@ -61,12 +64,13 @@ await waitText('That password isn’t right')
 assert.equal(await page.evaluate(() => localStorage.getItem('clipcademy-teacher-token')), null)
 assert.equal(await page.evaluate(() => sessionStorage.getItem('clipcademy-teacher-token')), null)
 
-// Right password: teacher page, already signed in.
+// Right password: teacher page, signed in with a cookie session; the password itself is never stored.
 await fill('teacher-password', 'right-password')
 await Promise.all([page.waitForNavigation(), page.click('#sign-in')])
 assert.match(page.url(), /\/teach\.html$/)
 assert.equal(await page.evaluate(() => localStorage.getItem('clipcademy-teacher-token')), null)
-assert.equal(await page.evaluate(() => sessionStorage.getItem('clipcademy-teacher-token')), 'right-password')
+assert.equal(await page.evaluate(() => sessionStorage.getItem('clipcademy-teacher-token')), null)
+assert.equal(await page.evaluate(() => sessionStorage.getItem('clipcademy-teacher-csrf')), 'csrf-home-test')
 
 await browser.close()
 console.log('home: all checks passed')

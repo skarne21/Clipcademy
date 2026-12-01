@@ -1,4 +1,5 @@
-// US-52/#92: the teacher checks a private draft before publishing it to students.
+// US-52/#92, A1/A3 and US-57 (B3): the teacher signs in with a cookie session, checks a private draft (what it contains
+// and what is missing), can reject it with a reason, is stopped if the draft changed, and publishes with If-Match.
 import assert from 'node:assert/strict'
 import puppeteer from 'puppeteer-core'
 
@@ -29,7 +30,7 @@ try {
       excerpts: [{ ref: 'notes-p1', text: 'Prices rise when demand rises.' }],
       clips: [{ variant_id: 'intro_1', teaching_goal: 'Explain rising demand' }], misconceptions: [] }],
     clips: [], questions: [], review: null,
-    draft: { clips: [draftClip], questions: [question], hash: 'hash-1', created_at: '2026-11-30T12:00:00Z',
+    draft: { manifest_hash: 'draft-manifest-hash', created_at: '2026-11-30T12:00:00Z', clips: [draftClip], questions: [question],
       completeness: [{ objective_id: 'prices', label: 'Prices', intro_clips: 1, required_questions: 1, retry_questions: 0,
         followup_clips: 0, misconceptions: 1, problems: ['mistake “demand_down” is missing demand_down_followup'] }] },
     review_events: []
@@ -40,17 +41,29 @@ try {
   let publication = null
   let rejection = null
   let stale = true // the first publish meets a newer draft (B3)
+  const teacherRequests = []
   await page.setRequestInterception(true)
   page.on('request', (req) => {
     const { pathname } = new URL(req.url())
     const json = (body) => req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    if (pathname.startsWith('/teacher/')) teacherRequests.push({ path: pathname, method: req.method(), headers: req.headers() })
+    if (pathname === '/teacher/session' && req.method() === 'POST') {
+      return req.respond({ status: 200, contentType: 'application/json',
+        headers: { 'Set-Cookie': 'clipcademy_teacher=test-session; Path=/; Max-Age=28800; HttpOnly; Secure; SameSite=Lax' },
+        body: JSON.stringify({ csrf_token: 'csrf-test-token', expires_at: '2099-01-01T00:00:00Z' }) })
+    }
+    // After sign-in the home page opens /teach.html, which lists courses; unmocked, that request reached the dev proxy
+    // (502) and could replace the course page with an error screen, making this test flaky.
+    if (pathname === '/teacher/courses' && req.method() === 'GET') {
+      return json({ courses: [{ course_id: 'econ', title: 'Economics', join_code: 'ABC234', created_at: '2026-11-30T12:00:00Z' }] })
+    }
     if (pathname === '/teacher/courses/econ' && req.method() === 'GET') {
       return json({ ...base, materials: uploaded ? base.materials : [], job: generated ? base.job : null,
         topics: generated ? base.topics : [], clips: published ? [draftClip] : [],
         questions: published ? [question] : [], draft: generated && !published ? base.draft : null,
-        review_events: [rejection && { decision: 'rejected', reviewer: rejection.reviewer, reason: rejection.reason,
+        review_events: [rejection && { decision: 'rejected', reviewer: rejection.body.reviewer, reason: rejection.body.reason,
           corrections: '', review_seconds: 120, upload_to_decision_seconds: 600, decided_at: '2026-11-30T12:05:00Z', checks: {} },
-        published && { decision: 'approved', reviewer: 'Teacher One', reason: '', corrections: publication.corrections,
+        published && { decision: 'approved', reviewer: 'Teacher One', reason: '', corrections: publication.body.corrections,
           review_seconds: 300, upload_to_decision_seconds: 900, version: 1, decided_at: '2026-11-30T12:10:00Z', checks: {} }].filter(Boolean) })
     }
     if (pathname === '/teacher/courses/econ/materials/notes.txt' && req.method() === 'PUT') {
@@ -69,23 +82,28 @@ try {
       if (stale) {
         stale = false
         return req.respond({ status: 409, contentType: 'application/json',
-          body: JSON.stringify({ error: { field: 'draft_hash', code: 'REVIEW_STALE', message: 'stale' } }) })
+          body: JSON.stringify({ error: { field: 'review', code: 'REVIEW_STALE', message: 'stale' } }) })
       }
-      publication = JSON.parse(req.postData())
+      publication = { body: JSON.parse(req.postData()), ifMatch: req.headers()['if-match'] }
       published = true
       return json({ ok: true })
     }
     if (pathname === '/teacher/courses/econ/reject' && req.method() === 'POST') {
-      rejection = JSON.parse(req.postData())
+      rejection = { body: JSON.parse(req.postData()), ifMatch: req.headers()['if-match'] }
       return json({ ok: true })
     }
     if (pathname.startsWith('/course-media/')) return req.respond({ status: 404, body: '' })
     req.continue()
   })
   await page.goto(`${APP}/home.html`, { waitUntil: 'networkidle0' })
-  await page.evaluate(() => sessionStorage.setItem('clipcademy-teacher-token', 'teacher-secret'))
+  await page.type('#teacher-password', 'teacher-secret')
+  await page.click('#sign-in')
+  await page.waitForFunction(() => location.pathname.endsWith('/teach.html'))
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('clipcademy-teacher-token')), null)
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('clipcademy-teacher-csrf')), 'csrf-test-token')
   await page.goto(`${APP}/teach.html#course/econ`, { waitUntil: 'networkidle0' })
-  await page.waitForFunction(() => document.body.innerText.includes('Choose files'))
+  await page.waitForFunction(() => document.body.innerText.includes('Choose files'), { timeout: 8000 })
+    .catch(async (err) => { throw new Error(`${err.message}: ${await page.evaluate(() => document.body.innerText)}; ${JSON.stringify(teacherRequests)}`) })
   await page.evaluate(() => {
     const files = new DataTransfer()
     files.items.add(new File(['Notes about prices'], 'notes.txt', { type: 'text/plain' }))
@@ -101,19 +119,19 @@ try {
   assert.match(before, /Source quotes are unverified/)
   assert.match(before, /Class code ABC234 will work after you publish/)
   assert.ok(!await page.$('.share button'))
+  await page.type('#reviewer', 'Teacher One')
   // B3: the draft's gaps are shown before approval.
   assert.match(before, /What this draft contains/)
   assert.match(before, /missing demand_down_followup/)
   const clickButton = (label) => page.evaluate((l) => [...document.querySelectorAll('button')].find((b) => b.textContent === l).click(), label)
 
-  // B3: rejecting needs a reason; the request quotes the draft hash and the measured review time.
-  await page.type('#reviewer', 'Teacher One')
+  // B3: rejecting needs a reason; the request is bound to the manifest hash and carries the measured review time.
   await page.type('#reason', 'The clip says prices fall.')
   await clickButton('Reject draft')
   await page.waitForFunction(() => document.body.innerText.includes('Review history'))
-  assert.equal(rejection.draft_hash, 'hash-1')
-  assert.equal(rejection.reason, 'The clip says prices fall.')
-  assert.equal(typeof rejection.review_seconds, 'number')
+  assert.equal(rejection.ifMatch, 'draft-manifest-hash')
+  assert.equal(rejection.body.reason, 'The clip says prices fall.')
+  assert.equal(typeof rejection.body.review_seconds, 'number')
   assert.match(await page.evaluate(() => document.body.innerText), /Rejected by Teacher One/)
   rejection = null
 
@@ -126,13 +144,21 @@ try {
   assert.equal(published, false)
   await clickButton('Publish reviewed class')
   await page.waitForFunction(() => document.body.innerText.includes('Published clips') && !document.body.innerText.includes('Review draft'))
-  assert.deepEqual({ ...publication, review_seconds: undefined }, { reviewer: 'Teacher One', corrections: 'Reworded question 1.',
-    draft_hash: 'hash-1', review_seconds: undefined, checks: { clips: true, questions: true, sources: true } })
+  assert.deepEqual({ ...publication, body: { ...publication.body, review_seconds: undefined } }, {
+    body: { reviewer: 'Teacher One', corrections: 'Reworded question 1.', review_seconds: undefined,
+      checks: { clips: true, questions: true, sources: true } },
+    ifMatch: 'draft-manifest-hash'
+  })
   assert.match(await page.evaluate(() => document.body.innerText), /Approved \(version 1\) by Teacher One/)
+  const mutations = teacherRequests.filter((r) => ['POST', 'PUT', 'DELETE'].includes(r.method)
+    && r.path !== '/teacher/session')
+  assert.ok(mutations.length >= 5)
+  assert.ok(mutations.every((r) => r.headers['x-csrf-token'] === 'csrf-test-token'))
+  assert.ok(teacherRequests.every((r) => !r.headers.authorization), 'teacher password is never sent as a bearer token')
   assert.match(await page.evaluate(() => document.body.innerText), /Students join at/)
   const studentStatus = await page.evaluate(async () => (await fetch('/courses/ABC234')).status)
   assert.equal(studentStatus, 200)
-  console.log('teacher review: upload, generate, private draft, completeness, reject, stale review, checked publication, student link passed')
+  console.log('teacher review: cookie sign-in, upload, generate, private draft, completeness, reject, stale review, If-Match publication, CSRF, student link passed')
 } finally {
   await browser.close()
 }

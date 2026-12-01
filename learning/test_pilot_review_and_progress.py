@@ -1,51 +1,47 @@
-"""Member B work packages B1 and B3 (planning/IMPLEMENTATION_WORK_SPLIT.md), server side.
+"""Member B work packages B1 and B3 (planning/IMPLEMENTATION_WORK_SPLIT.md), server side, on Member A's v2 API
+(planning/V2_PILOT_API_CONTRACT.md): versioned drafts approved with If-Match, and token-authenticated student sessions.
 
-B3: approve and reject are bound to the draft the teacher saw (stale review -> 409 REVIEW_STALE), reject keeps the
-published class, and each decision records reviewer, checklist, corrections, review time and upload-to-decision time.
-B1: a student's browser can read the server's grading state (refresh / second-tab recovery) and restart a topic.
+B3: the draft view lists what each topic contains and lacks; approve and reject record corrections, review time and
+upload-to-decision time; every decision appears in the review history; a replaced draft cannot be approved.
+B1: a student's own session (X-Session-Token) can read its server grading state for every topic and restart a topic.
 """
 import unittest
-import uuid
 
 import test_course_loop
-from test_courses import AUTH, REVIEW, Platform, call, reviewed
+from test_courses import AUTH, REVIEW, Platform, call
 
 
 class Review(Platform):
-    def draft(self):
-        course = self.new_course()
+    def draft(self, course=None):
+        course = course or self.new_course()
         self.upload(course['course_id'])
         call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
         self.worker.run_next()
-        return course
+        return course, self.view(course['course_id'])['draft']
 
-    def post(self, course, action, body):
-        return call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/{action}", body, AUTH)
+    def decide(self, course, action, body, manifest_hash):
+        return call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/{action}", body,
+                    {**AUTH, 'If-Match': manifest_hash})
 
-    def test_draft_view_has_a_hash_and_a_completeness_summary(self):
-        course = self.draft()
-        draft = self.view(course['course_id'])['draft']
-        self.assertRegex(draft['hash'], r'^[0-9a-f]{64}$')
+    def test_draft_view_has_a_completeness_summary(self):
+        _, draft = self.draft()
         [topic] = draft['completeness']
         self.assertEqual((topic['objective_id'], topic['intro_clips'], topic['required_questions']), ('price_changes', 2, 1))
+        self.assertIsInstance(topic['problems'], list)
 
-    def test_publish_without_the_current_hash_is_stale(self):
-        course = self.draft()
-        status, _, body = self.post(course, 'publish', REVIEW)
-        self.assertEqual((status, body['error']['code']), (409, 'REVIEW_STALE'))
-        stale = reviewed(self.app, course['course_id'])
-        call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
-        self.worker.run_next()  # a new draft replaces the one the teacher was reviewing
-        status, _, body = self.post(course, 'publish', stale)
+    def test_a_draft_replaced_during_review_cannot_be_approved(self):
+        course, first = self.draft()
+        self.decide(course, 'reject', {'reviewer': 'T', 'reason': 'redo'}, first['manifest_hash'])
+        _, second = self.draft(course)
+        status, _, body = self.decide(course, 'publish', REVIEW, first['manifest_hash'])
         self.assertEqual((status, body['error']['code']), (409, 'REVIEW_STALE'))
         self.assertEqual(self.view(course['course_id'])['clips'], [], 'nothing was published')
-        self.assertEqual(self.post(course, 'publish', reviewed(self.app, course['course_id']))[0], 200)
+        self.assertEqual(self.decide(course, 'publish', REVIEW, second['manifest_hash'])[0], 200)
 
     def test_approval_records_review_effort(self):
-        course = self.draft()
-        body = {**reviewed(self.app, course['course_id']), 'corrections': 'Fixed the wording of question 1.',
-                'review_seconds': 754}
-        self.assertEqual(self.post(course, 'publish', body)[0], 200)
+        course, draft = self.draft()
+        body = {**REVIEW, 'corrections': 'Fixed the wording of question 1.', 'review_seconds': 754}
+        self.assertEqual(self.decide(course, 'publish', body, draft['manifest_hash'])[0], 200)
         [event] = self.view(course['course_id'])['review_events']
         self.assertEqual((event['decision'], event['reviewer'], event['review_seconds'], event['version']),
                          ('approved', 'Test Teacher', 754, 1))
@@ -54,74 +50,82 @@ class Review(Platform):
         self.assertIsInstance(event['upload_to_decision_seconds'], int)
 
     def test_implausible_review_time_is_dropped_not_stored(self):
-        course = self.draft()
-        self.post(course, 'publish', {**reviewed(self.app, course['course_id']), 'review_seconds': -5})
+        course, draft = self.draft()
+        self.decide(course, 'publish', {**REVIEW, 'review_seconds': -5}, draft['manifest_hash'])
         self.assertIsNone(self.view(course['course_id'])['review_events'][0]['review_seconds'])
 
-    def test_reject_needs_a_reviewer_and_a_reason(self):
-        course = self.draft()
-        hashed = reviewed(self.app, course['course_id'])
-        self.assertEqual(self.post(course, 'reject', {'draft_hash': hashed['draft_hash'], 'reason': 'wrong'})[0], 400)
-        self.assertEqual(self.post(course, 'reject', {**hashed, 'reason': ''})[0], 400)
+    def test_corrections_must_be_short_text(self):
+        course, draft = self.draft()
+        status, _, _ = self.decide(course, 'publish', {**REVIEW, 'corrections': 'x' * 2001}, draft['manifest_hash'])
+        self.assertEqual(status, 400)
         self.assertIsNotNone(self.view(course['course_id'])['draft'])
 
-    def test_reject_discards_the_draft_and_keeps_the_published_class(self):
-        course = self.draft()
-        self.post(course, 'publish', reviewed(self.app, course['course_id']))
+    def test_reject_needs_a_reviewer_and_a_reason(self):
+        course, draft = self.draft()
+        self.assertEqual(self.decide(course, 'reject', {'reason': 'wrong'}, draft['manifest_hash'])[0], 400)
+        self.assertEqual(self.decide(course, 'reject', {'reviewer': 'T', 'reason': ''}, draft['manifest_hash'])[0], 400)
+        self.assertIsNotNone(self.view(course['course_id'])['draft'])
+
+    def test_rejection_and_approval_both_appear_in_the_review_history(self):
+        course, draft = self.draft()
+        self.decide(course, 'publish', REVIEW, draft['manifest_hash'])
         live = call(self.app, 'GET', f"/courses/{course['join_code']}")[2]
-        call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
-        self.worker.run_next()
-        status, _, view = self.post(course, 'reject', {**reviewed(self.app, course['course_id']),
-                                                       'reason': 'Clip 2 says supply rises when it falls.',
-                                                       'review_seconds': 300})
+        _, replacement = self.draft(course)
+        status, _, view = self.decide(course, 'reject', {'reviewer': 'Test Teacher', 'review_seconds': 300,
+                                                         'reason': 'Clip 2 says supply rises when it falls.'},
+                                      replacement['manifest_hash'])
         self.assertEqual(status, 200, view)
         self.assertIsNone(view['draft'])
         self.assertEqual(call(self.app, 'GET', f"/courses/{course['join_code']}")[2], live)
         self.assertEqual([e['decision'] for e in view['review_events']], ['rejected', 'approved'])
-        self.assertEqual(view['review_events'][0]['reason'], 'Clip 2 says supply rises when it falls.')
-
-    def test_reject_of_a_stale_draft_is_refused(self):
-        course = self.draft()
-        status, _, body = self.post(course, 'reject', {**REVIEW, 'reason': 'no', 'draft_hash': '0' * 64})
-        self.assertEqual((status, body['error']['code']), (409, 'REVIEW_STALE'))
+        self.assertEqual((view['review_events'][0]['reason'], view['review_events'][0]['review_seconds']),
+                         ('Clip 2 says supply rises when it falls.', 300))
 
 
 class Progress(test_course_loop.Loop):
-    def snapshot(self, version=None, session_id=None):
-        return call(self.app, 'POST', f'/courses/{self.code}/progress',
-                    {'version': self.version if version is None else version,
-                     'session_id': session_id or self.session_id})
+    def snapshot(self, headers=None):
+        return call(self.app, 'POST', f'/courses/{self.code}/progress', {},
+                    self.session_headers if headers is None else headers)
 
-    def restart(self, objective_id='price_changes', version=None):
-        return call(self.app, 'POST', f'/courses/{self.code}/restart',
-                    {'version': self.version if version is None else version, 'session_id': self.session_id,
-                     'objective_id': objective_id})
+    def restart(self, objective_id='price_changes', headers=None):
+        return call(self.app, 'POST', f'/courses/{self.code}/restart', {'objective_id': objective_id},
+                    self.session_headers if headers is None else headers)
 
-    def test_snapshot_returns_the_servers_grading_state(self):
-        self.assertEqual(self.snapshot()[2]['objectives'], {})
-        self.answer('q1', 'A')
+    def test_snapshot_returns_the_servers_grading_state_and_revision(self):
         status, _, body = self.snapshot()
-        self.assertEqual(status, 200)
-        self.assertEqual(body['objectives']['price_changes']['expected_question_id'], self.q('q2'))
-
-    def test_snapshot_is_per_session(self):
+        self.assertEqual((status, body['objectives'], body['version_id']), (200, {}, self.version_id))
         self.answer('q1', 'A')
-        self.assertEqual(self.snapshot(session_id=str(uuid.uuid4()))[2]['objectives'], {})
+        topic = self.snapshot()[2]['objectives']['price_changes']
+        self.assertEqual((topic['revision'], topic['remediation_state']['expected_question_id']), (1, self.q('q2')))
 
-    def test_snapshot_and_restart_reject_an_old_version_or_bad_session(self):
-        self.assertEqual(self.snapshot(version=self.version + 1)[0], 409)
-        self.assertEqual(self.snapshot(session_id='not-a-uuid')[0], 400)
-        self.assertEqual(self.restart(version=self.version + 1)[0], 409)
-        self.assertEqual(self.restart(objective_id='nope')[0], 400)
+    def test_snapshot_is_per_session_and_needs_the_token(self):
+        self.answer('q1', 'A')
+        other = call(self.app, 'POST', f'/courses/{self.code}/sessions', {})[2]
+        self.assertEqual(self.snapshot({'X-Session-Token': other['session_token']})[2]['objectives'], {})
+        self.assertEqual(self.snapshot({})[0], 401)
+        self.assertEqual(self.snapshot({'X-Session-Token': 'f' * 32})[0], 401)
+        self.assertEqual(self.restart(headers={})[0], 401)
+
+    def test_restart_rejects_an_unknown_topic(self):
+        self.assertEqual(self.restart('nope')[0], 400)
 
     def test_restart_after_complete_lets_the_student_answer_again(self):
         self.answer('q1', 'A')
         self.answer('q2', 'B')
-        self.state = {}
-        self.assertEqual(self.answer('q1', 'A')[0], 409, 'complete topics refuse answers until restarted')
+        self.assertEqual(self.answer('q1', 'A')[0], 409, 'a complete topic refuses answers until restarted')
         status, _, body = self.restart()
-        self.assertEqual((status, body['remediation_state']), (200, {}))
+        self.assertEqual((status, body['remediation_state'], body['revision']), (200, {}, 3))
+        self.revision, self.state = body['revision'], {}
         self.assertEqual(self.answer('q1', 'A')[0], 200)
+
+    def test_restart_moves_the_revision_so_a_stale_tab_gets_a_snapshot(self):
+        self.answer('q1', 'A')
+        stale = self.revision
+        self.restart()
+        self.revision = stale
+        status, result = self.answer('q1', 'A')
+        self.assertEqual((status, result['error']['code']), (409, 'STATE_CONFLICT'))
+        self.assertEqual(result['error']['snapshot']['remediation_state'], {})
 
 
 if __name__ == '__main__':

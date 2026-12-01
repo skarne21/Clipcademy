@@ -36,7 +36,7 @@ class Seed(unittest.TestCase):
     def app(self):
         store = courses.CourseStore(self.data / 'courses.db')
         self.addCleanup(store.db.close)
-        return courses.make_courses_app(store, self.data, 'secret')
+        return courses.make_courses_app(store, self.data, 'secret', allow_legacy_bearer=True)
 
     def test_reset_publishes_a_reviewed_class_with_the_fixed_code(self):
         out = demo.reset(self.data, 'Prof. Reviewer')
@@ -48,7 +48,9 @@ class Seed(unittest.TestCase):
         for obj in course['objectives']:
             self.assertTrue(obj['questions'] and obj['clips'] and obj['followups'] and obj['retries'], obj['objective_id'])
             for clip in obj['clips'] + list(obj['followups'].values()):
-                self.assertTrue((self.data / 'courses' / demo.DEMO_ID / 'media' / clip['video_url'].rsplit('/', 1)[1]).is_file())
+                version_id, name = clip['video_url'].split('/')[-2:]
+                self.assertEqual(version_id, course['version_id'], 'media is scoped to the approved version')
+                self.assertTrue((self.data / 'courses' / demo.DEMO_ID / 'media' / version_id / name).is_file())
         view = call(app, 'GET', f'/teacher/courses/{demo.DEMO_ID}', headers={'Authorization': 'Bearer secret'})[2]
         self.assertEqual(view['review']['reviewer'], 'Prof. Reviewer')
         self.assertEqual(view['review_events'][0]['decision'], 'approved')
@@ -61,10 +63,12 @@ class Seed(unittest.TestCase):
         first = obj['questions'][0]
         wrong = next(c['choice_id'] for c in first['choices'] if c['choice_id'] != demo.grading.KEY[
             first['question_id'].removeprefix(demo.PREFIX)]['correct_choice_id'])
+        session = call(app, 'POST', '/courses/TRYME2/sessions', {})[2]
         status, _, result = call(app, 'POST', '/courses/TRYME2/attempts', {
             'attempt_id': str(uuid.uuid4()), 'objective_id': obj['objective_id'], 'question_id': first['question_id'],
-            'selected_choice_id': wrong, 'remediation_state': {}, 'version': course['version'],
-            'session_id': str(uuid.uuid4()), 'confidence': 'guessed'})
+            'selected_choice_id': wrong, 'version': session['version'], 'version_id': session['version_id'],
+            'session_id': session['session_id'], 'confidence': 'guessed', 'expected_revision': 0},
+            {'X-Session-Token': session['session_token']})
         self.assertEqual((status, result['action']), (200, 'review_again'), result)
         self.assertIn(result['next_video_request']['variant_id'], obj['followups'])
         self.assertIn(result['next_question_id'], obj['retries'])
@@ -137,7 +141,7 @@ class Preflight(unittest.TestCase):
 
     def test_missing_media_fails(self):
         media = self.data / 'courses' / demo.DEMO_ID / 'media'
-        victim = next(media.glob('*.mp4'))
+        victim = next(media.rglob('*.mp4'))
         moved = victim.with_suffix('.bak')
         victim.rename(moved)
         self.addCleanup(moved.rename, victim)

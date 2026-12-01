@@ -771,8 +771,8 @@ Acceptance criteria:
 1. A topic opens on its question, never on a clip; the home page offers Start or Continue and shows topics finished; the question screen shows question n of N.
 2. Opening the lesson clip from a question and coming back keeps the chosen answer and confidence selected, also after a refresh.
 3. A missing follow-up clip, or a clip that fails to load, shows "Clip unavailable" with the explanation as text, and the retry question stays available.
-4. On load and after a refused answer the page reads the server's grading state (`POST /courses/<code>/progress`) and resumes where grading is, with a plain message; it never silently resets progress.
-5. Restart clears the topic on the server too (`POST /courses/<code>/restart`), so a finished topic can be practised again.
+4. On load and after a refused answer the page reads the server's grading state (`POST /courses/<code>/progress` with the session token, or the STATE_CONFLICT snapshot) and resumes where grading is, with a plain message; it never silently resets progress.
+5. Restart clears the topic on the server too (`POST /courses/<code>/restart`) and moves its revision on, so a finished topic can be practised again and a stale tab gets a conflict.
 6. The page says progress is tied to this browser and cannot be recovered after clearing data or switching device; the BIO101 alpha class is labelled as separate from pilot classes.
 7. (open, needs Member A grading state A2) Reaching needs_review does not drop the topic's remaining required questions.
 8. (open, needs Member A generation A4) Exactly three required questions per lecture.
@@ -788,7 +788,7 @@ Requirement R5 · Hypotheses H2 · Owner Team Member B · Status **built** · Gi
 Acceptance criteria:
 
 1. The draft shows, per topic, intro clips, required and retry questions, follow-up clips per mistake, and gaps (missing follow-up clips, captions, transcripts, sources).
-2. Approve and reject quote the draft's hash; a review of a replaced draft returns 409 `REVIEW_STALE` and the page asks the teacher to reload; nothing is published.
+2. Approve and reject send the reviewed manifest hash in `If-Match` (Member A, A1); a review of a replaced draft returns 409 `REVIEW_STALE` and the page asks the teacher to reload; nothing is published.
 3. Reject needs a reviewer name and a reason, discards the draft, and leaves the published class unchanged.
 4. Each decision records reviewer, checklist, corrections, reason, review time measured in the tab, and time from first upload to decision, shown as review history.
 5. The page says PDF quotes need a manual check against the cited page and that automated checks do not prove correctness.
@@ -803,7 +803,7 @@ Requirement R8 · Hypotheses H1 · Owner Team Member B · Status **built** · Gi
 
 Acceptance criteria:
 
-1. `learning/demo.py reset` seeds class `TRYME2` from the rendered biology clips with no Gemini or ElevenLabs call, removes and re-seeds only the demo course, and refuses to run without a named reviewer or with a code another class uses.
+1. `learning/demo.py reset` seeds class `TRYME2` as a versioned, hash-checked course from the rendered biology clips with no Gemini or ElevenLabs call, removes and re-seeds only the demo course, and refuses to run without a named reviewer or with a code another class uses.
 2. The demo goes through the same draft, hash and publish path as a teacher's class, so its review record names the reviewer.
 3. `learning/preflight.py` checks the pages, that teacher routes need the password, the class route, byte-range playback of every clip, every caption file, and the data folder; each failure says what to do and no secret is printed.
 4. `web/e2e/showcase.mjs` walks the visitor path on a real server at 320 px with reduced motion: question first, wrong answer, feedback, follow-up clip loads, fresh retry, next question.

@@ -208,3 +208,41 @@ due-set and refresh/conflict rows in the transition table, and the load and depl
 
 **Review of the generated tests by a team member: pending.** As with earlier cycles, the AI-generated tests must be
 reviewed before this cycle counts as complete.
+
+## Merging Member A and Member B (branch `pilot-a-b`)
+
+`charlie-part-a` (Member A, commit `7660fac`) and `member-b` (Member B) both branched from `89897a6` and changed the
+same files: `learning/courses.py`, the class and teacher pages, `web/src/platform/dom.js`, the course tests and the
+browser tests. Member A owns the backend, so their API won wherever the two overlapped, and Member B's features were
+rebuilt on it:
+
+| Area | Member B before the merge | After the merge |
+| --- | --- | --- |
+| Stale review | `draft_hash` in the request body | Member A's manifest hash in `If-Match` |
+| Reject | Member B's own route and `review_events` table | Member A's reject route and `course_reviews`, plus `corrections`, `review_seconds`, `upload_to_decision_seconds` columns |
+| Student identity | Random session UUID per browser | Member A's session token in `X-Session-Token`, pinned `version_id`, `expected_revision` |
+| Progress and restart | `session_id` in the body | Same routes, authenticated by the session token; restart moves the revision on |
+| Conflict recovery | Re-read progress after any 409 | Use Member A's `STATE_CONFLICT` snapshot, falling back to the progress route |
+| Demo seed | Flat media folder | Versioned `media/<version_id>/` with SHA-256 hashes, approved with the manifest hash |
+
+Tests rewritten for the merged contract: `learning/test_pilot_review_and_progress.py`, `learning/test_showcase.py`,
+`learning/test_release.py`, `web/e2e/class-loop.mjs` (session, token header, revision, conflict snapshot) and
+`web/e2e/teacher-review.mjs` (Member A's cookie/CSRF/If-Match checks plus Member B's completeness, reject and stale
+checks). These are adaptations of existing tests, not new red/green pairs.
+
+Problems found on `charlie-part-a` itself, and fixed here:
+
+- `web/e2e/home.mjs` failed: the home page now signs in with `POST /teacher/session`, but the test still mocked the old
+  bearer check. The test now mocks the session route and checks the CSRF token is kept and the password is not.
+- `web/e2e/teacher-review.mjs` failed 3 of 6 runs: after sign-in, `/teach.html` requested the course list, which was not
+  mocked and reached the dev proxy (502). The list is now mocked; 8 of 8 runs passed afterwards.
+- `benchmark/run.py` passed 12 of 25 and exits 1, so both CI workflows would fail. It still used the beta API
+  (auto-publish, no sessions, path-rewriting uploads). It now follows the v2 contract with the same 25 case IDs and
+  passes 25 of 25 (144 assertions).
+- The teacher page and README still gave the old upload limits; they now say two files, 24 MB combined, 100-page PDFs.
+
+Results on the merged branch: learning 236 tests pass; `video/course` 93 pass; `video/` has the same local Remotion
+`test_layout` error as before; content check passes; benchmark 25/25; `home.mjs`, `class-loop.mjs`,
+`teacher-review.mjs` pass; against a real server with the seeded demo, `preflight.py` passed 12/12, `showcase.mjs`
+passed, and a teacher signed in with the cookie session and saw the demo's review history.
+

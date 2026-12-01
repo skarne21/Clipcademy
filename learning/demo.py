@@ -16,6 +16,7 @@ import json
 import re
 import shutil
 import sys
+import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -30,8 +31,9 @@ DEMO_TITLE = 'Sample course (demo): DNA replication and repair'
 DEFAULT_CODE = 'TRYME2'
 PREFIX = 'showcase-'
 CHECKS = {'clips': True, 'questions': True, 'sources': True}
+# Every table that holds rows for a course (Member A's versioned schema), so a reset leaves nothing behind.
 TABLES = ('materials', 'jobs', 'clips', 'questions', 'drafts', 'course_versions', 'course_reviews', 'course_progress',
-          'review_events', 'courses')
+          'course_attempts', 'course_sessions', 'course_version_records', 'course_join_events', 'courses')
 
 
 class DemoError(Exception):
@@ -105,11 +107,20 @@ def reset(data_dir, reviewer, code=DEFAULT_CODE):
         store.db.execute('INSERT INTO courses VALUES (?, ?, ?, ?)', (DEMO_ID, DEMO_TITLE, code, courses.now()))
     shutil.rmtree(folder, ignore_errors=True)
     questions, clips, files = lessons()
-    (folder / 'media').mkdir(parents=True)
+    # Member A's versioned layout: media for a version lives in media/<version_id>/ and each clip record lists the
+    # SHA-256 of its files, which approval checks before the version can go live.
+    version_id = str(uuid.uuid4())
+    media_dir = folder / 'media' / version_id
+    media_dir.mkdir(parents=True)
     for name in files:
-        shutil.copyfile(VIDEO / 'media' / name, folder / 'media' / name)
-    store.set_draft(DEMO_ID, questions, clips)
-    store.publish_draft(DEMO_ID, reviewer, CHECKS, store.draft(DEMO_ID)['hash'],
+        shutil.copyfile(VIDEO / 'media' / name, media_dir / name)
+    for _, record, _ in clips:
+        record.update(version_id=version_id, media_dir=version_id,
+                      media_hashes={n: courses.file_sha256(media_dir / n)
+                                    for n in (record['video_file'], record['captions_file'])})
+    store.set_draft(DEMO_ID, questions, clips, version=1, version_id=version_id,
+                    metadata={'source': 'demo.py: rendered biology clips, no provider calls'})
+    store.publish_draft(DEMO_ID, reviewer, CHECKS, store.draft(DEMO_ID)['manifest_hash'],
                         corrections='Seeded showcase sample course (no provider calls).')
     store.db.close()
     return {'course_id': DEMO_ID, 'join_code': code, 'class_path': f'/class.html#{code}',

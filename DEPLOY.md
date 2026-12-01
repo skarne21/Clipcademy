@@ -7,7 +7,7 @@ Everything runs in one Docker container (US-35):
 - the existing biology study app;
 - the background worker that makes clips (Gemini → ElevenLabs → Remotion).
 
-You only need to provide **three settings** and **a disk**.
+Provide the provider keys, teacher password, an explicit browser-origin allowlist, and a persistent disk.
 
 ## The three settings
 
@@ -16,10 +16,13 @@ You only need to provide **three settings** and **a disk**.
 | `GEMINI_API_KEY` | Reads uploaded notes and writes clip scripts and quiz questions | https://aistudio.google.com/apikey |
 | `ELEVENLABS_API_KEY` | Voices each clip and times the captions | https://elevenlabs.io → Profile → API keys (needs *Text to Speech* and *Voices: read*) |
 | `CLIPCADEMY_TEACHER_TOKEN` | The password teachers type on `/teach.html` | Make one up: a long random string, e.g. from `openssl rand -hex 16` |
+| `CLIPCADEMY_ALLOWED_ORIGINS` | Exact browser origins allowed to use teacher APIs | Comma-separated origins such as `https://clips.example.edu`; no paths or wildcard |
 
 **Optional settings:**
-- `GEMINI_MODEL`: default `gemini-pro-latest`, the alias Google keeps pointed at its newest Pro model.
+- `GEMINI_MODEL`: defaults to the pinned pilot model `gemini-3.8-flash`; moving aliases are rejected.
 - `PORT`: default `8000`.
+- `CLIPCADEMY_COST_CAP_USD`: per-generation estimate cap; defaults to `$5.00`.
+- `CLIPCADEMY_GEMINI_INPUT_USD_PER_MILLION`, `CLIPCADEMY_GEMINI_OUTPUT_USD_PER_MILLION`, and `CLIPCADEMY_TTS_USD_PER_1000_CHARS`: pricing snapshot overrides for preflight estimates.
 - The biology study app's existing settings (`CLIPCADEMY_BUILD_IDS`, `CLIPCADEMY_ADMIN_TOKEN`, `CLIPCADEMY_VIDEO_PREVIEW`) work as before.
 
 ## The disk
@@ -40,11 +43,12 @@ Put the three settings in `video/.env` (git-ignored, never copied into the image
 GEMINI_API_KEY="..."
 ELEVENLABS_API_KEY="..."
 CLIPCADEMY_TEACHER_TOKEN="..."
+CLIPCADEMY_ALLOWED_ORIGINS="http://localhost:8000"
 ```
 
 ```sh
 docker build -t clipcademy .
-docker run -p 8000:8000 -v clipcademy-data:/data --env-file video/.env clipcademy
+docker run --cpus=2 --memory=4g --memory-swap=4g -p 8000:8000 -v clipcademy-data:/data --env-file video/.env clipcademy
 ```
 
 Then open:
@@ -65,13 +69,13 @@ Any host that runs a Docker image **and** gives it a persistent disk works:
 
 | Host | How |
 | --- | --- |
-| **Railway** | New project → Deploy from GitHub repo (it finds the Dockerfile) → Variables: the three settings → Add a Volume mounted at `/data`. |
-| **Render** | New Web Service → this repo, runtime Docker → Environment: the three settings → Disks: mount path `/data`. Choose an instance with at least 2 GB RAM. |
-| **Fly.io** | `fly launch` (uses the Dockerfile) → `fly volumes create clipcademy_data` → mount it at `/data` in `fly.toml` → `fly secrets set GEMINI_API_KEY=... ELEVENLABS_API_KEY=... CLIPCADEMY_TEACHER_TOKEN=...` |
+| **Railway** | New project → Deploy from GitHub repo (it finds the Dockerfile) → set all four required variables → Add a Volume mounted at `/data`; set memory and CPU limits at the service level. |
+| **Render** | New Web Service → this repo, runtime Docker → set all four required variables → Disks: mount path `/data`. Choose an instance with at least 4 GB RAM. |
+| **Fly.io** | `fly launch` (uses the Dockerfile) → `fly volumes create clipcademy_data` → mount it at `/data` in `fly.toml` → set the provider keys, teacher token, and exact `CLIPCADEMY_ALLOWED_ORIGINS` with `fly secrets set`. |
 | **Any VM** (Google Compute Engine, AWS Lightsail, DigitalOcean) | Install Docker, then run the `docker run` command above with `-p 80:8000 --restart unless-stopped`. |
 
 **Sizing:**
-- Rendering runs headless Chrome, so use at least **2 GB RAM**; 1 vCPU is enough.
+- Rendering runs headless Chrome. The renderer has a 300-second subprocess deadline; the host must also enforce memory and CPU limits. Use at least **4 GB RAM** and 2 vCPUs for a pilot container. Without a container/cgroup memory limit, the app cannot cap Chromium's memory use itself.
 - One 25-second clip takes about 12 s on a laptop and will be slower on a small server.
 - The worker makes one course's clips at a time.
 
@@ -80,9 +84,9 @@ Any host that runs a Docker image **and** gives it a persistent disk works:
 ## What a customer does
 
 1. **Teacher:** opens the home page (`/`), signs in with the teacher password and creates a course.
-2. **Teacher:** uploads notes (PDF, .txt or .md, up to 18 MB each) and presses **Make clips**.
+2. **Teacher:** uploads at most two notes (PDF, .txt or .md, up to 18 MiB each and 24 MiB combined; PDFs are limited to 100 pages) and presses **Make clips**.
 3. **The worker:** Gemini plans and writes clips and questions, ElevenLabs voices them and Remotion renders them. The page shows progress, typically a few minutes.
-4. **Teacher:** reviews the **private draft**. The page lists what each topic contains and any gaps (a missing follow-up clip, a question without a source). The teacher watches every clip, checks every question and every source quote (PDF quotes by hand, against the cited page), then either **publishes** it with their name, or **rejects** it with a reason. Students never see a draft. If a newer draft replaced the one on screen, publish and reject are refused and the page asks the teacher to review the new one. Each decision records the reviewer, the checklist, any corrections, the review time, and the time from upload to decision.
+4. **Teacher:** reviews the **private draft**. The page lists what each topic contains and any gaps (a missing follow-up clip, a question without a source). The teacher watches every clip, checks every question and every source quote (PDF quotes by hand, against the cited page), then either **publishes** it with their name, or **rejects** it with a reason. Students never see a draft, and the previously approved version stays live until approval succeeds. If a newer draft replaced the one on screen, publish and reject are refused and the page asks the teacher to review the new one. Each decision records the reviewer, the checklist, any corrections, the review time, and the time from upload to decision.
 5. **Teacher:** shares the class link once a draft is published. The previously published class stays live while a new draft is made and reviewed, and after a draft is rejected.
 6. **Students:** open the class link (or type the 6-character class code on the home page) and answer each topic's question **from memory first**. A short lesson clip is optional from the question screen and returns to the same question with the chosen answer and confidence still selected. A wrong answer shows feedback on the chosen answer, then a short follow-up clip for that mistake and a new question; missing the same idea again plays a second, differently explained clip. After two follow-ups the topic ends in **Needs review** with the key points to go over. If a clip can't play, the page says **Clip unavailable**, shows the explanation as text, and keeps the next question available.
 
@@ -101,6 +105,9 @@ Rough figures; check current prices.
 - **Five scene types:** steps, compare, flow, term, myth/fact. Subjects that need real diagrams (circuits, maps, anatomy) would need new scene types.
 - **Review is a person's job:** the automated checks catch missing pieces and unquoted sources, not factual errors. Only the teacher's review stands between a generated draft and students.
 - **One machine:** the worker runs inside the web container. For many teachers at once, run more workers or move rendering to a job service (Cloud Run Jobs, Remotion Lambda).
+- **Manual PDF source review:** PDF excerpts cannot be verified by exact text matching in the upload handler; the teacher must compare them with the uploaded PDF before publishing. An automated source match is not a factual review.
+- **Host-enforced memory:** the application bounds renderer runtime but relies on Docker/cgroup or hosting-platform limits to bound memory and CPU consumption.
+- **Evaluation labels:** the source evaluation runner requires 30–50 real teacher verdicts from the pilot lecture. No verdicts are prefilled; use `video/course/eval_source.py` to score a completed dataset and persist its result.
 
 ## Showcase demo
 

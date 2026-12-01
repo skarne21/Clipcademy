@@ -4,19 +4,20 @@ import './platform.css'
 import { api, h, mount, session } from './dom.js'
 
 const app = document.getElementById('app')
-const KEY = 'clipcademy-teacher-token'
-let token = session.get(KEY)
+// Member A (A3): sign-in sets an HttpOnly session cookie; mutations send the CSRF token kept for this tab.
+const CSRF_KEY = 'clipcademy-teacher-csrf'
+let csrfToken = session.get(CSRF_KEY)
 let poll = null
 
-const call = (method, path, opts = {}) => api(method, path, { ...opts, token })
+const call = (method, path, opts = {}) => api(method, path, { ...opts, csrfToken })
 const go = (hash) => (location.hash === hash ? route() : (location.hash = hash))
 const badge = (status) => h('span', { class: `badge badge-${status}` }, status)
 const when = (iso) => (iso ? new Date(iso).toLocaleString() : '')
 
 function fail(err) {
   if (err.status === 401) {
-    session.set(KEY, null)
-    token = null
+    session.set(CSRF_KEY, null)
+    csrfToken = null
     return signIn(err.message)
   }
   mount(app, h('h1', {}, 'Something went wrong'), h('p', { class: 'error-text', role: 'alert' }, err.message),
@@ -30,9 +31,14 @@ function signIn(message) {
     h('p', { class: 'lede' }, 'Upload your class notes, review the short clips and questions, then publish the class for students.'),
     h('form', { class: 'stack', onsubmit: async (e) => {
       e.preventDefault()
-      token = input.value.trim()
-      session.set(KEY, token)
-      route()
+      try {
+        const result = await api('POST', '/teacher/session', { body: { password: input.value.trim() } })
+        csrfToken = result.csrf_token
+        session.set(CSRF_KEY, csrfToken)
+        route()
+      } catch (err) {
+        fail(err.status === 401 ? Object.assign(new Error('That teacher password is not correct.'), { status: 401 }) : err)
+      }
     } },
       h('label', { for: 'pw', class: 'field-label' }, 'Teacher password'),
       (input = h('input', { id: 'pw', class: 'field', type: 'password', autocomplete: 'current-password' })),
@@ -54,7 +60,10 @@ async function coursesScreen() {
   }
   mount(app,
     h('div', { class: 'topline' }, h('h1', {}, 'Your courses'),
-      h('button', { type: 'button', class: 'link', onclick: () => { session.set(KEY, null); token = null; signIn() } }, 'Sign out')),
+      h('button', { type: 'button', class: 'link', onclick: async () => {
+        try { await call('DELETE', '/teacher/session') } catch { /* the session may already have expired */ }
+        session.set(CSRF_KEY, null); csrfToken = null; signIn()
+      } }, 'Sign out')),
     h('form', { class: 'inline-form', onsubmit: create },
       h('label', { for: 'title', class: 'visually-hidden' }, 'New course title'),
       (title = h('input', { id: 'title', class: 'field', placeholder: 'New course title, e.g. Intro Economics', maxlength: '120' })),
@@ -186,7 +195,8 @@ function reviewHistory(events) {
 }
 
 function reviewPanel(course, draft) {
-  if (!session.get(reviewStartKey(draft.hash))) session.set(reviewStartKey(draft.hash), String(Date.now()))
+  const hash = draft.manifest_hash
+  if (!session.get(reviewStartKey(hash))) session.set(reviewStartKey(hash), String(Date.now()))
   const result = h('div', { 'aria-live': 'polite' })
   const reviewer = h('input', { id: 'reviewer', class: 'field', maxlength: '120', placeholder: 'Your name', autocomplete: 'name' })
   const corrections = h('textarea', { id: 'corrections', class: 'field area', maxlength: '2000',
@@ -197,10 +207,11 @@ function reviewPanel(course, draft) {
   const decide = (action, body) => async () => {
     result.replaceChildren()
     try {
-      await call('POST', `/teacher/courses/${course.course_id}/${action}`, { body: {
+      // Member A (A1): approve and reject are bound to the manifest hash the teacher reviewed (If-Match).
+      await call('POST', `/teacher/courses/${course.course_id}/${action}`, { ifMatch: hash, body: {
         ...body(), reviewer: reviewer.value.trim(), corrections: corrections.value.trim(),
-        draft_hash: draft.hash, review_seconds: reviewSeconds(draft.hash) } })
-      session.set(reviewStartKey(draft.hash), null)
+        review_seconds: reviewSeconds(hash) } })
+      session.set(reviewStartKey(hash), null)
       route()
     } catch (err) {
       if (err.status === 401) return fail(err)
@@ -267,7 +278,7 @@ async function courseScreen(courseId) {
       } }, 'Copy link')),
     h('section', { class: 'panel' },
       h('h2', {}, '1. Upload notes'),
-      h('p', { class: 'note' }, 'PDF (slides exported as PDF work too), .txt or .md, up to 18 MB each and under 14 MB combined.'),
+      h('p', { class: 'note' }, 'At most two files: PDF (slides exported as PDF work too, up to 100 pages), .txt or .md, up to 18 MB each and 24 MB combined.'),
       materials.length ? h('ul', { class: 'file-list' }, materials.map((m) => h('li', {}, m.name, h('span', { class: 'note' }, ` ${Math.ceil(m.size / 1024)} KB`)))) : null,
       h('label', { for: 'files', class: 'secondary as-button' }, 'Choose files'), files, status),
     jobPanel(course.course_id, job, materials),
@@ -294,7 +305,11 @@ async function courseScreen(courseId) {
 
 async function route() {
   clearTimeout(poll)
-  if (!token) return signIn()
+  if (!csrfToken) {
+    try {
+      await call('GET', '/teacher/courses')
+    } catch { return signIn() }
+  }
   const [, courseId] = location.hash.match(/^#course\/([a-z0-9_]+)$/) ?? []
   try {
     await (courseId ? courseScreen(courseId) : coursesScreen())

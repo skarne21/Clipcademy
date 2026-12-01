@@ -1,0 +1,24 @@
+name: End-to-end benchmark
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  course-beta-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Run 25 deterministic end-to-end cases
+        run: python benchmark/run.py --output benchmark/results.json
+      - name: Upload detailed benchmark evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: course-beta-benchmark-results
+          path: benchmark/results.json
+          if-no-files-found: warn

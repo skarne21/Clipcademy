@@ -2,6 +2,9 @@
 // Lesson clips are optional from the question screen and return to the same question with the saved answer and
 // confidence. A wrong answer shows feedback, the follow-up clip for that mistake and a fresh question; the server grades
 // with the MVP's rules and owns the grading state, which this page re-reads on load and after a conflict.
+// Member A's v2 contract (planning/V2_PILOT_API_CONTRACT.md): the page joins with POST /courses/<code>/sessions, keeps
+// the session token in browser storage, sends it only in the X-Session-Token header, stays on the session's pinned
+// course version, and sends each topic's expected revision with every answer.
 import '../style.css'
 import './platform.css'
 import { api, h, mount, remember } from './dom.js'
@@ -11,15 +14,16 @@ const KEY = 'clipcademy-class-code'
 const BIOLOGY = 'BIO101' // the alpha study's biology class: client-held grading state, kept visibly separate
 let course = null
 let sessionId = null
-let saved = {} // objective_id -> { step, clip, remediation_state, last_result, draft }
+let sessionToken = null
+let saved = {} // objective_id -> { step, clip, revision, remediation_state, last_result, draft }
 
 const codeFromHash = () => (location.hash.match(/^#\/?([A-Za-z0-9]{6})\b/) ?? [])[1]
 const progressKey = () => `clipcademy-class-progress-${course.join_code}-${course.version ?? 0}`
 const openKey = () => `clipcademy-class-open-${course.join_code}-${course.version ?? 0}`
-const sessionKey = () => `clipcademy-class-session-${course.join_code}-${course.version ?? 0}`
-const serverOwned = () => course.join_code !== BIOLOGY
+const sessionKey = (code = course?.join_code) => `clipcademy-class-session-${code}`
+const serverOwned = () => course.version != null && course.join_code !== BIOLOGY
 const save = () => remember.set(progressKey(), JSON.stringify(saved))
-const fresh = () => ({ step: 'question', clip: 0, remediation_state: {}, last_result: null, draft: null })
+const fresh = () => ({ step: 'question', clip: 0, revision: 0, remediation_state: {}, last_result: null, draft: null })
 const progress = (obj) => (saved[obj.objective_id] ??= fresh())
 const finished = (obj) => ['complete', 'needs_review'].includes(saved[obj.objective_id]?.remediation_state?.objective_status)
 const status = (obj) => {
@@ -55,20 +59,22 @@ const sameState = (a = {}, b = {}) => ['objective_status', 'expected_question_id
 
 // B1: the server's grading state wins. A topic this browser shows differently (another tab answered, the saved copy was
 // lost or edited) resumes at the server's question, or its summary when the server says the topic is finished.
+// objectives maps objective_id -> { revision, remediation_state }, the shape of Member A's progress snapshots.
 function reconcile(objectives, only = null) {
   let changed = false
   for (const obj of course.objectives) {
     if (only && obj.objective_id !== only) continue
     const server = objectives[obj.objective_id]
     const p = saved[obj.objective_id]
-    if (!server) {
-      if (p && Object.keys(p.remediation_state ?? {}).length) { saved[obj.objective_id] = fresh(); changed = true }
+    const state = server?.remediation_state ?? {}
+    if (!server || (!Object.keys(state).length && !server.revision)) {
+      if (p && (Object.keys(p.remediation_state ?? {}).length || p.revision)) { saved[obj.objective_id] = fresh(); changed = true }
       continue
     }
-    if (p && sameState(p.remediation_state, server)) continue
-    const done = server.objective_status !== 'in_progress'
-    saved[obj.objective_id] = { ...fresh(), remediation_state: server, step: done ? 'summary' : 'question',
-      last_result: done ? (p?.last_result ?? null) : null }
+    if (p && p.revision === server.revision && sameState(p.remediation_state, state)) continue
+    const done = Object.keys(state).length > 0 && state.objective_status !== 'in_progress'
+    saved[obj.objective_id] = { ...fresh(), revision: server.revision, remediation_state: state,
+      step: done ? 'summary' : 'question', last_result: done ? (p?.last_result ?? null) : null }
     changed = true
   }
   if (changed) save()
@@ -77,16 +83,39 @@ function reconcile(objectives, only = null) {
 
 async function syncWithServer(only = null) {
   if (!serverOwned()) return false
-  const snap = await api('POST', `/courses/${course.join_code}/progress`, { body: { version: course.version, session_id: sessionId } })
+  const snap = await api('POST', `/courses/${course.join_code}/progress`, { body: {}, sessionToken })
   return reconcile(snap.objectives ?? {}, only)
+}
+
+// Join (or rejoin) the class on Member A's session contract. A stored token keeps the student on its pinned version.
+async function joinCourse(code) {
+  let session
+  try { session = JSON.parse(remember.get(sessionKey(code)) ?? 'null') } catch { session = null }
+  try {
+    course = await api('GET', `/courses/${code}`, { sessionToken: session?.session_token })
+  } catch (err) {
+    if (!session || err.status !== 401) throw err
+    session = null // expired or unknown session: start a new one on the current version
+    remember.set(sessionKey(code), null)
+    course = await api('GET', `/courses/${code}`)
+  }
+  if (!serverOwned()) { // BIO101 keeps its isolated legacy contract
+    sessionId = crypto.randomUUID()
+    sessionToken = null
+    return
+  }
+  if (!session || session.version !== course.version || !session.session_id || !session.session_token) {
+    session = await api('POST', `/courses/${code}/sessions`, { body: {} })
+    remember.set(sessionKey(code), JSON.stringify(session))
+  }
+  sessionId = session.session_id
+  sessionToken = session.session_token
 }
 
 async function load(code) {
   mount(app, h('p', { class: 'note' }, 'Loading your class…'))
   try {
-    course = await api('GET', `/courses/${code}`)
-    sessionId = remember.get(sessionKey()) ?? crypto.randomUUID()
-    remember.set(sessionKey(), sessionId)
+    await joinCourse(code)
     remember.set(KEY, course.join_code)
     try { saved = JSON.parse(remember.get(progressKey()) ?? '{}') ?? {} } catch { saved = {} }
   } catch (err) {
@@ -149,12 +178,12 @@ async function restart(oi, error) {
   const obj = course.objectives[oi]
   if (serverOwned()) {
     try {
-      await api('POST', `/courses/${course.join_code}/restart`, { body: { version: course.version, session_id: sessionId, objective_id: obj.objective_id } })
+      const result = await api('POST', `/courses/${course.join_code}/restart`, { body: { objective_id: obj.objective_id }, sessionToken })
+      saved[obj.objective_id] = { ...fresh(), revision: result.revision }
     } catch (err) {
       return error?.replaceChildren(h('p', { class: 'error-text', role: 'alert' }, `Couldn't restart. ${err.message}`))
     }
-  }
-  saved[obj.objective_id] = fresh()
+  } else saved[obj.objective_id] = fresh()
   save()
   open(oi)
 }
@@ -234,8 +263,8 @@ function questionScreen(oi) {
       const result = await api('POST', `/courses/${course.join_code}/attempts`, { body: {
         attempt_id: attemptId, objective_id: obj.objective_id, question_id: q.question_id,
         selected_choice_id: picked, remediation_state: p.remediation_state, version: course.version,
-        session_id: sessionId, confidence } })
-      setStep(oi, { step: 'feedback', remediation_state: result.remediation_state, draft: null,
+        version_id: course.version_id, session_id: sessionId, confidence, expected_revision: p.revision ?? 0 }, sessionToken })
+      setStep(oi, { step: 'feedback', revision: result.revision ?? p.revision, remediation_state: result.remediation_state, draft: null,
         last_result: { ...result, confidence,
           answer: `${picked}. ${q.choices.find((c) => c.choice_id === picked).text}` } })
     } catch (err) {
@@ -264,12 +293,20 @@ function questionScreen(oi) {
 async function recover(oi, err, error) {
   const say = (text, ...actions) => error.replaceChildren(h('p', { class: 'error-text', role: 'alert' }, text), ...actions)
   if (err.status === 409 && err.field === 'course_version') {
-    return say('Your teacher published an updated version of this class.',
-      h('button', { type: 'button', class: 'secondary', onclick: () => load(course.join_code) }, 'Load the updated class'))
+    return say('This class changed since this page opened.',
+      h('button', { type: 'button', class: 'secondary', onclick: () => load(course.join_code) }, 'Reload the class'))
+  }
+  if (err.status === 401 && serverOwned()) {
+    remember.set(sessionKey(), null)
+    return say('Your class session expired, so earlier answers on this device can’t be recovered.',
+      h('button', { type: 'button', class: 'secondary', onclick: () => load(course.join_code) }, 'Rejoin the class'))
   }
   if (err.status === 409 && serverOwned()) {
+    const objectiveId = course.objectives[oi].objective_id
     try {
-      await syncWithServer(course.objectives[oi].objective_id)
+      // Member A's STATE_CONFLICT carries a safe snapshot; otherwise ask the server for this session's progress.
+      if (err.snapshot) reconcile({ [objectiveId]: err.snapshot }, objectiveId)
+      else await syncWithServer(objectiveId)
       return say('This topic moved on in another tab or window.',
         h('button', { type: 'button', class: 'secondary', onclick: () => open(oi) }, 'Continue where you left off'))
     } catch { /* fall through */ }

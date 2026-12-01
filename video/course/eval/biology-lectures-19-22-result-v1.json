@@ -1,0 +1,21 @@
+{
+  "eval_run_id": "8e6c0e1f-0089-4b90-aea5-3967291af821",
+  "release_id": "biology-L19-L22-source-check-v1",
+  "eval_set_version": "biology-lectures-19-22-simulated-teacher-v1",
+  "seeded_error_set_version": "biology-L19-L22-seeded-v2",
+  "model_id": "gemini-3.8-flash",
+  "prompt_version": "v2.1-2026-11-19+v2.1-2026-11-19",
+  "golden_cases": 32,
+  "golden_pass_rate": 1.0,
+  "golden_disagreements": [],
+  "seeded_error_cases": 20,
+  "seeded_errors_caught": 20,
+  "seeded_error_catch_rate": 1.0,
+  "no_golden_regression": true,
+  "release_gate_pass": true,
+  "labeling_provenance": "Assistant teacher-role judgments at the user's request, based on Notes/Lec #19.pdf through Notes/Lec #22.pdf; not independent instructor sign-off.",
+  "evaluation_scope": "Deterministic exact-quote source matching; this score does not measure semantic fact checking or live Gemini behavior.",
+  "provider_calls_made": false,
+  "recorded_in": "data/courses.db (local, git-ignored)",
+  "recorded_on": "2026-12-01"
+}
