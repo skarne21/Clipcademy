@@ -507,6 +507,21 @@ STORIES = [
       '(open, needs people) Preregistration locked, content reviewed, vendor terms confirmed, consent/IRB answer, '
       'business case filled in, priced ask recorded.'],
      'planning/pilot/*.md'),
+    ('US-61', 'See how my class is doing', 'teacher',
+     'to see, for the published class, how many students joined and answered, how each topic is going, which mistakes '
+     'come up most, how sure students were, and where each anonymous student is',
+     'I know which ideas to revisit in class and who is stuck, without collecting student names', 'R6', ['H2', 'H3'],
+     'student', 'Team Member B', 'built',
+     ['`GET /teacher/courses/<id>/progress` (teacher sign-in required) reports the active published version: students '
+      'joined, students who answered at least one question, and students still on an older version.',
+      'For each topic it reports how many students have not started, are in progress, are complete or need review, the '
+      'number of answers, the first-try correct rate, and how often each mistake was chosen.',
+      'It reports answers by confidence (sure, unsure, guessed) split into right and wrong, so "sure but wrong" is visible.',
+      'It lists each student as "Student 1", "Student 2", … in join order, with each topic\'s status, answers given and '
+      'last activity; it never returns session tokens, token hashes, session IDs or IP data.',
+      'The teacher page shows these as a class summary table, a mistakes list, and a per-student table, with a refresh '
+      'button; before anything is published it says there is nothing to show yet.'],
+     'learning/test_teacher_progress.py; web/e2e/teacher-progress.mjs'),
 ]
 
 AREA_LABELS = {'student': 'area: student app', 'ai': 'area: AI', 'content': 'area: content & video',
@@ -599,6 +614,7 @@ def markdown():
         ('Biology lessons under class code BIO101', 'US-49'),
         ('Recall-first course flow, confidence and explanatory feedback', 'US-55'),
         ('Member B: recovery and clip-unavailable fallback, draft review, showcase, release gate, pilot documents', 'US-56, US-57, US-58, US-59, US-60'),
+        ('Teacher view of class progress, mistakes, confidence and anonymous students', 'US-61'),
     ]
     out += [f'| {a} | {b} |' for a, b in coverage]
     covered = {x.strip() for _, b in coverage for x in b.split(',')}

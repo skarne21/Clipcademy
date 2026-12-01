@@ -843,6 +843,22 @@ Acceptance criteria:
 
 Evidence: planning/pilot/*.md
 
+### US-61: See how my class is doing
+
+> As a teacher, I want to see, for the published class, how many students joined and answered, how each topic is going, which mistakes come up most, how sure students were, and where each anonymous student is, so that I know which ideas to revisit in class and who is stuck, without collecting student names.
+
+Requirement R6 · Hypotheses H2, H3 · Owner Team Member B · Status **built**
+
+Acceptance criteria:
+
+1. `GET /teacher/courses/<id>/progress` (teacher sign-in required) reports the active published version: students joined, students who answered at least one question, and students still on an older version.
+2. For each topic it reports how many students have not started, are in progress, are complete or need review, the number of answers, the first-try correct rate, and how often each mistake was chosen.
+3. It reports answers by confidence (sure, unsure, guessed) split into right and wrong, so "sure but wrong" is visible.
+4. It lists each student as "Student 1", "Student 2", … in join order, with each topic's status, answers given and last activity; it never returns session tokens, token hashes, session IDs or IP data.
+5. The teacher page shows these as a class summary table, a mistakes list, and a per-student table, with a refresh button; before anything is published it says there is nothing to show yet.
+
+Evidence: learning/test_teacher_progress.py; web/e2e/teacher-progress.mjs
+
 ## 3. Coverage of planned Alpha functionality
 
 | Alpha functionality (Team_Spec, notes.md) | Stories |
@@ -876,5 +892,6 @@ Evidence: planning/pilot/*.md
 | Biology lessons under class code BIO101 | US-49 |
 | Recall-first course flow, confidence and explanatory feedback | US-55 |
 | Member B: recovery and clip-unavailable fallback, draft review, showcase, release gate, pilot documents | US-56, US-57, US-58, US-59, US-60 |
+| Teacher view of class progress, mistakes, confidence and anonymous students | US-61 |
 
-Totals: 8 requirements, 55 user stories (50 built, 4 in progress, 1 proposed), 209 acceptance criteria. One GitHub issue per story, labelled `user-story`, its area, its status, and its requirement.
+Totals: 8 requirements, 56 user stories (51 built, 4 in progress, 1 proposed), 214 acceptance criteria. One GitHub issue per story, labelled `user-story`, its area, its status, and its requirement.
