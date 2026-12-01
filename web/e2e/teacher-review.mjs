@@ -29,16 +29,23 @@ try {
       excerpts: [{ ref: 'notes-p1', text: 'Prices rise when demand rises.' }],
       clips: [{ variant_id: 'intro_1', teaching_goal: 'Explain rising demand' }], misconceptions: [] }],
     clips: [], questions: [], review: null,
-    draft: { clips: [draftClip], questions: [question] }
+    draft: { manifest_hash: 'draft-manifest-hash', clips: [draftClip], questions: [question] }
   }
   let uploaded = false
   let generated = false
   let published = false
   let publication = null
+  const teacherRequests = []
   await page.setRequestInterception(true)
   page.on('request', (req) => {
     const { pathname } = new URL(req.url())
     const json = (body) => req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+    if (pathname.startsWith('/teacher/')) teacherRequests.push({ path: pathname, method: req.method(), headers: req.headers() })
+    if (pathname === '/teacher/session' && req.method() === 'POST') {
+      return req.respond({ status: 200, contentType: 'application/json',
+        headers: { 'Set-Cookie': 'clipcademy_teacher=test-session; Path=/; Max-Age=28800; HttpOnly; Secure; SameSite=Lax' },
+        body: JSON.stringify({ csrf_token: 'csrf-test-token', expires_at: '2099-01-01T00:00:00Z' }) })
+    }
     if (pathname === '/teacher/courses/econ' && req.method() === 'GET') {
       return json({ ...base, materials: uploaded ? base.materials : [], job: generated ? base.job : null,
         topics: generated ? base.topics : [], clips: published ? [draftClip] : [],
@@ -57,7 +64,7 @@ try {
         : req.respond({ status: 409, contentType: 'application/json', body: '{"error":{"message":"not ready"}}' })
     }
     if (pathname === '/teacher/courses/econ/publish' && req.method() === 'POST') {
-      publication = JSON.parse(req.postData())
+      publication = { body: JSON.parse(req.postData()), ifMatch: req.headers()['if-match'] }
       published = true
       return json({ ok: true })
     }
@@ -65,9 +72,14 @@ try {
     req.continue()
   })
   await page.goto(`${APP}/home.html`, { waitUntil: 'networkidle0' })
-  await page.evaluate(() => sessionStorage.setItem('clipcademy-teacher-token', 'teacher-secret'))
+  await page.type('#teacher-password', 'teacher-secret')
+  await page.click('#sign-in')
+  await page.waitForFunction(() => location.pathname.endsWith('/teach.html'))
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('clipcademy-teacher-token')), null)
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('clipcademy-teacher-csrf')), 'csrf-test-token')
   await page.goto(`${APP}/teach.html#course/econ`, { waitUntil: 'networkidle0' })
-  await page.waitForFunction(() => document.body.innerText.includes('Choose files'))
+  await page.waitForFunction(() => document.body.innerText.includes('Choose files'), { timeout: 8000 })
+    .catch(async (err) => { throw new Error(`${err.message}: ${await page.evaluate(() => document.body.innerText)}; ${JSON.stringify(teacherRequests)}`) })
   await page.evaluate(() => {
     const files = new DataTransfer()
     files.items.add(new File(['Notes about prices'], 'notes.txt', { type: 'text/plain' }))
@@ -87,7 +99,15 @@ try {
   for (const name of ['clips', 'questions', 'sources']) await page.click(`#check-${name}`)
   await page.evaluate(() => [...document.querySelectorAll('button')].find((b) => b.textContent === 'Publish reviewed class').click())
   await page.waitForFunction(() => document.body.innerText.includes('Published clips') && !document.body.innerText.includes('Review draft'))
-  assert.deepEqual(publication, { reviewer: 'Teacher One', checks: { clips: true, questions: true, sources: true } })
+  assert.deepEqual(publication, {
+    body: { reviewer: 'Teacher One', checks: { clips: true, questions: true, sources: true } },
+    ifMatch: 'draft-manifest-hash'
+  })
+  const mutations = teacherRequests.filter((r) => ['POST', 'PUT', 'DELETE'].includes(r.method)
+    && r.path !== '/teacher/session')
+  assert.ok(mutations.length >= 3)
+  assert.ok(mutations.every((r) => r.headers['x-csrf-token'] === 'csrf-test-token'))
+  assert.ok(teacherRequests.every((r) => !r.headers.authorization), 'teacher password is never sent as a bearer token')
   assert.match(await page.evaluate(() => document.body.innerText), /Students join at/)
   const studentStatus = await page.evaluate(async () => (await fetch('/courses/ABC234')).status)
   assert.equal(studentStatus, 200)

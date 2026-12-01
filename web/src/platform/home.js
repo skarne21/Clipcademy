@@ -33,11 +33,11 @@ async function joinClass(raw) {
 async function signIn(password) {
   if (!password) return 'Type the teacher password.'
   try {
-    await api('GET', '/teacher/courses', { token: password })
+    const result = await api('POST', '/teacher/session', { body: { password } })
+    session.set('clipcademy-teacher-csrf', result.csrf_token)
   } catch (err) {
     return err.status === 401 ? 'That password isn’t right.' : `Couldn't sign in. ${err.message}`
   }
-  session.set('clipcademy-teacher-token', password) // the key teach.js reads
   location.href = '/teach.html'
 }
 

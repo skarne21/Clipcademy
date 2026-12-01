@@ -53,11 +53,20 @@ class OneServer(unittest.TestCase):
 
     def test_course_api_is_mounted(self):
         self.assertEqual(call(self.app, 'GET', '/teacher/courses')[0], 401)
-        self.assertEqual(call(self.app, 'GET', '/teacher/courses', headers=AUTH)[0], 200)
+        self.assertEqual(call(self.app, 'GET', '/teacher/courses', headers=AUTH)[0], 401)
+        status, headers, body = call(self.app, 'POST', '/teacher/session', {'password': TOKEN})
+        self.assertEqual(status, 200, body)
+        cookie = headers['Set-Cookie'].split(';', 1)[0]
+        self.assertEqual(call(self.app, 'GET', '/teacher/courses', headers={'Cookie': cookie})[0], 200)
         self.assertEqual(call(self.app, 'GET', '/courses/ZZZZZZ')[0], 404)
 
     def test_data_lives_under_the_data_dir(self):
-        call(self.app, 'POST', '/teacher/courses', {'title': 'Physics'}, AUTH)
+        status, headers, body = call(self.app, 'POST', '/teacher/session', {'password': TOKEN})
+        self.assertEqual(status, 200, body)
+        cookie = headers['Set-Cookie'].split(';', 1)[0]
+        status, _, body = call(self.app, 'POST', '/teacher/courses', {'title': 'Physics'},
+                               {'Cookie': cookie, 'X-CSRF-Token': body['csrf_token']})
+        self.assertEqual(status, 201)
         self.assertTrue((self.tmp / 'data' / 'courses.db').is_file())
 
 

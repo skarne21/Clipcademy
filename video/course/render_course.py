@@ -27,6 +27,7 @@ VIDEO = HERE.parent
 REMOTION = VIDEO / 'remotion'
 COURSES = VIDEO / 'courses'
 ENTRY, COMPOSITION = 'course/index.ts', 'CourseClip'
+RENDER_TIMEOUT_SECONDS = 300
 sys.path.insert(0, str(HERE))
 
 import templates  # noqa: E402
@@ -51,7 +52,7 @@ def free_port():
 
 def code_files():
     files = [VIDEO / n for n in ('render.py', 'beats.py', 'sfx.py', 'tts.py')]
-    files += [HERE / 'templates.py', HERE / 'render_course.py']
+    files += [HERE / 'templates.py', HERE / 'render_course.py', HERE / 'course_tts.py']
     files += sorted((REMOTION / 'src').rglob('*.ts*')) + sorted((REMOTION / 'course').rglob('*.ts*'))
     return files + [REMOTION / 'package.json']
 
@@ -82,7 +83,8 @@ def render(script, root=COURSES):
     voice = base.voice_engine()
     scene = script['scenes'][0]
     if voice == 'elevenlabs':
-        pcm, rate, words = base._module('tts').synthesize(scene['narration'], base.TEMPLATE['tts'])
+        import course_tts
+        pcm, rate, words = course_tts.synthesize(scene['narration'], base.TEMPLATE['tts'])
     else:
         pcm, rate, words = base.narrate(scene['narration'])
     fps = base.TEMPLATE['fps']
@@ -125,7 +127,7 @@ def render(script, root=COURSES):
             subprocess.run([npx, 'remotion', 'render', ENTRY, COMPOSITION, str(tmp / 'out.mp4'),
                             f'--props={tmp / "props.json"}', '--codec=h264', '--crf=23', '--audio-codec=aac',
                             '--audio-bitrate=96k', '--pixel-format=yuv420p', f'--port={free_port()}', '--log=error'],
-                           cwd=REMOTION, check=True)
+                           cwd=REMOTION, check=True, timeout=RENDER_TIMEOUT_SECONDS)
             staging = output_dir / f'.{stem}.tmp'
             shutil.copyfile(tmp / 'out.mp4', staging)
             staging.replace(destination)

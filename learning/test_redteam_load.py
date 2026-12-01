@@ -43,16 +43,23 @@ class CourseLoad(Platform):
                         'the fake worker queue used unexpectedly much Python memory')
 
         course = courses[0]
+        draft = self.view(course['course_id'])['draft']
         self.assertEqual(call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/publish",
-                              {'reviewer': 'Load test', 'checks': {'clips': True, 'questions': True, 'sources': True}}, AUTH)[0], 200)
-        version = call(self.app, 'GET', f"/courses/{course['join_code']}")[2]['version']
+                              {'reviewer': 'Load test', 'checks': {'clips': True, 'questions': True, 'sources': True}},
+                              {**AUTH, 'If-Match': draft['manifest_hash']})[0], 200)
+        student = call(self.app, 'GET', f"/courses/{course['join_code']}")[2]
+        version, version_id = student['version'], student['version_id']
 
         def answer(_):
-            body = {'attempt_id': str(uuid.uuid4()), 'session_id': str(uuid.uuid4()), 'version': version,
+            token = uuid.uuid4().hex
+            session = self.store.create_course_session(course['course_id'], token, uuid.uuid4().hex)
+            body = {'attempt_id': str(uuid.uuid4()), 'session_id': session['session_id'], 'version': version,
+                    'version_id': version_id, 'expected_revision': 0,
                     'objective_id': 'price_changes',
                     'question_id': f"{course['course_id']}-price_changes-q1",
                     'selected_choice_id': 'A', 'remediation_state': {}, 'confidence': 'sure'}
-            return call(self.app, 'POST', f"/courses/{course['join_code']}/attempts", body)[0]
+            return call(self.app, 'POST', f"/courses/{course['join_code']}/attempts", body,
+                        {'X-Session-Token': token})[0]
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=10) as pool:
             statuses = list(pool.map(answer, range(40)))

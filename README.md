@@ -113,6 +113,8 @@ as shown. For live front-end changes, run `npm run dev` in `web/` (port 5173); i
 
 ## Tests
 
+The 25-case deterministic course-platform benchmark, including full input/output evidence and CI instructions, is in [benchmark/README.md](benchmark/README.md).
+
 ```sh
 pip install pytest
 python -m pytest learning video        # Python: learning service, course platform, renderer, course pipeline

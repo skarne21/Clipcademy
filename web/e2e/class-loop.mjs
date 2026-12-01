@@ -16,7 +16,7 @@ const clip = (variant_id, title) => ({ clip_id: variant_id, variant_id, title, v
 const question = (question_id, prompt) => ({ question_id, objective_id: 'osmosis', prompt,
   choices: [{ choice_id: 'A', text: 'Only water' }, { choice_id: 'B', text: 'Only solutes' }] })
 const COURSE = {
-  title: 'Biology 101', join_code: 'ABC234',
+  title: 'Biology 101', join_code: 'ABC234', version: 1, version_id: 'abc:v1',
   objectives: [{
     objective_id: 'osmosis', topic_id: 'cells', label: 'Osmosis',
     clips: [clip('intro_1', 'What moves in osmosis?')],
@@ -49,14 +49,21 @@ const page = await browser.newPage()
 page.on('pageerror', (err) => { throw err })
 await page.setRequestInterception(true)
 const attempts = []
+const pinnedCourseReads = []
 page.on('request', (req) => {
   const path = new URL(req.url()).pathname
   const json = (body) => req.respond({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
-  if (path === '/courses/ABC234' && req.method() === 'GET') return json(COURSE)
+  if (path === '/courses/ABC234' && req.method() === 'GET') {
+    if (req.headers()['x-session-token']) pinnedCourseReads.push(req.headers()['x-session-token'])
+    return json(COURSE)
+  }
+  if (path === '/courses/ABC234/sessions' && req.method() === 'POST')
+    return json({ session_id: '00000000-0000-4000-8000-000000000001', session_token: 'a'.repeat(32),
+      version: 1, version_id: 'abc:v1' })
   if (path === '/courses/ABC234/attempts' && req.method() === 'POST') {
     const body = JSON.parse(req.postData())
-    attempts.push(body)
-    return json(grade(body))
+    attempts.push({ body, headers: req.headers() })
+    return json({ ...grade(body), revision: body.expected_revision + 1 })
   }
   req.continue()
 })
@@ -80,6 +87,7 @@ await page.goto(`${APP}/class.html#ABC234`, { waitUntil: 'networkidle0' })
 await page.evaluate(() => localStorage.clear())
 await page.reload({ waitUntil: 'networkidle0' })
 await waitText('Osmosis')
+pinnedCourseReads.length = 0 // ignore any token read from the pre-reset page
 await click('Osmosis')
 // A fresh objective starts with retrieval, before its teaching clip.
 await waitText('What crosses the membrane in osmosis?')
@@ -100,11 +108,14 @@ assert.equal(await page.evaluate(() => {
   const key = Object.keys(localStorage).find((k) => k.startsWith('clipcademy-class-progress-'))
   return JSON.parse(localStorage.getItem(key)).osmosis.last_result.confidence
 }), 'unsure')
-assert.equal(attempts[0].confidence, 'unsure')
+assert.equal(attempts[0].body.confidence, 'unsure')
+assert.equal(attempts[0].headers['x-session-token'], 'a'.repeat(32))
+assert.equal(attempts[0].body.expected_revision, 0)
+assert.equal(attempts[0].body.version_id, COURSE.version_id)
 assert.ok((await text()).includes('Why'))
 await waitText('Watch explanation')
-assert.equal(attempts[0].question_id, 'q1')
-assert.ok(attempts[0].attempt_id, 'attempt_id is sent')
+assert.equal(attempts[0].body.question_id, 'q1')
+assert.ok(attempts[0].body.attempt_id, 'attempt_id is sent')
 await click('Watch explanation')
 await waitText('Only water crosses')
 assert.match(await videoSrc(), /solutes_move_followup$/)
@@ -113,6 +124,7 @@ assert.match(await videoSrc(), /solutes_move_followup$/)
 await page.reload({ waitUntil: 'networkidle0' })
 await waitText('Only water crosses')
 assert.match(await videoSrc(), /solutes_move_followup$/)
+assert.deepEqual(pinnedCourseReads, ['a'.repeat(32)], 'refresh reloads the session-pinned course version')
 assert.equal(await page.evaluate(() => {
   const key = Object.keys(localStorage).find((k) => k.startsWith('clipcademy-class-progress-'))
   return JSON.parse(localStorage.getItem(key)).osmosis.last_result.confidence
@@ -123,8 +135,9 @@ await click('Now a new question')
 await waitText('Salt water meets fresh water. What moves?')
 await answer('B')
 await waitText('The membrane blocks solutes; water moves.')
-assert.equal(attempts[1].question_id, 'r1')
-assert.equal(attempts[1].remediation_state.remediation_count, 1)
+assert.equal(attempts[1].body.question_id, 'r1')
+assert.equal(attempts[1].body.remediation_state.remediation_count, 1)
+assert.equal(attempts[1].body.expected_revision, 1)
 await click('See summary')
 await waitText('Go over these')
 assert.ok((await text()).includes('Only water crosses the membrane.'))

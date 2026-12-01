@@ -98,6 +98,12 @@ class Validation(unittest.TestCase):
                                    beats=[{'on': '^', 'do': ['pose:think']}])
         self.assertTrue(any('words' in e for e in errors(clip)))
 
+    def test_narration_character_bound_supports_cost_preflight(self):
+        clip = fixtures.scene_clip()
+        narration = ' '.join(['extraordinaryword'] * 45) + ' Swipe.'
+        clip['scenes'][0]['narration'] = narration
+        self.assertTrue(any('600 characters' in e for e in errors(clip)))
+
     def test_intro_must_end_with_swipe(self):
         clip = fixtures.scene_clip()
         sc = clip['scenes'][0]

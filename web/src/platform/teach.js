@@ -4,19 +4,19 @@ import './platform.css'
 import { api, h, mount, session } from './dom.js'
 
 const app = document.getElementById('app')
-const KEY = 'clipcademy-teacher-token'
-let token = session.get(KEY)
+const CSRF_KEY = 'clipcademy-teacher-csrf'
+let csrfToken = session.get(CSRF_KEY)
 let poll = null
 
-const call = (method, path, opts = {}) => api(method, path, { ...opts, token })
+const call = (method, path, opts = {}) => api(method, path, { ...opts, csrfToken })
 const go = (hash) => (location.hash === hash ? route() : (location.hash = hash))
 const badge = (status) => h('span', { class: `badge badge-${status}` }, status)
 const when = (iso) => (iso ? new Date(iso).toLocaleString() : '')
 
 function fail(err) {
   if (err.status === 401) {
-    session.set(KEY, null)
-    token = null
+    session.set(CSRF_KEY, null)
+    csrfToken = null
     return signIn(err.message)
   }
   mount(app, h('h1', {}, 'Something went wrong'), h('p', { class: 'error-text', role: 'alert' }, err.message),
@@ -30,9 +30,14 @@ function signIn(message) {
     h('p', { class: 'lede' }, 'Upload your class notes, review the short clips and questions, then publish the class for students.'),
     h('form', { class: 'stack', onsubmit: async (e) => {
       e.preventDefault()
-      token = input.value.trim()
-      session.set(KEY, token)
-      route()
+      try {
+        const result = await api('POST', '/teacher/session', { body: { password: input.value.trim() } })
+        csrfToken = result.csrf_token
+        session.set(CSRF_KEY, csrfToken)
+        route()
+      } catch (err) {
+        fail(err.status === 401 ? new Error('That teacher password is not correct.') : err)
+      }
     } },
       h('label', { for: 'pw', class: 'field-label' }, 'Teacher password'),
       (input = h('input', { id: 'pw', class: 'field', type: 'password', autocomplete: 'current-password' })),
@@ -54,7 +59,10 @@ async function coursesScreen() {
   }
   mount(app,
     h('div', { class: 'topline' }, h('h1', {}, 'Your courses'),
-      h('button', { type: 'button', class: 'link', onclick: () => { session.set(KEY, null); token = null; signIn() } }, 'Sign out')),
+      h('button', { type: 'button', class: 'link', onclick: async () => {
+        try { await call('DELETE', '/teacher/session') } catch { /* the session may already have expired */ }
+        session.set(CSRF_KEY, null); csrfToken = null; signIn()
+      } }, 'Sign out')),
     h('form', { class: 'inline-form', onsubmit: create },
       h('label', { for: 'title', class: 'visually-hidden' }, 'New course title'),
       (title = h('input', { id: 'title', class: 'field', placeholder: 'New course title, e.g. Intro Economics', maxlength: '120' })),
@@ -206,7 +214,7 @@ async function courseScreen(courseId) {
       h('label', {}, checks.sources, ' I checked every source quote against the uploaded notes, including PDFs.'),
       h('button', { type: 'button', class: 'primary', onclick: async () => {
         try {
-          await call('POST', `/teacher/courses/${course.course_id}/publish`, { body: {
+          await call('POST', `/teacher/courses/${course.course_id}/publish`, { ifMatch: draft.manifest_hash, body: {
             reviewer: reviewer.value.trim(), checks: Object.fromEntries(Object.entries(checks).map(([key, input]) => [key, input.checked]))
           } })
           route()
@@ -226,7 +234,11 @@ async function courseScreen(courseId) {
 
 async function route() {
   clearTimeout(poll)
-  if (!token) return signIn()
+  if (!csrfToken) {
+    try {
+      await call('GET', '/teacher/courses')
+    } catch { return signIn() }
+  }
   const [, courseId] = location.hash.match(/^#course\/([a-z0-9_]+)$/) ?? []
   try {
     await (courseId ? courseScreen(courseId) : coursesScreen())

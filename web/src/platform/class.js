@@ -9,14 +9,15 @@ const app = document.getElementById('app')
 const KEY = 'clipcademy-class-code'
 let course = null
 let sessionId = null
+let sessionToken = null
 let saved = {} // objective_id -> { step, clip, remediation_state, last_result }
 
 const codeFromHash = () => (location.hash.match(/^#\/?([A-Za-z0-9]{6})\b/) ?? [])[1]
 const progressKey = () => `clipcademy-class-progress-${course.join_code}-${course.version ?? 0}`
 const openKey = () => `clipcademy-class-open-${course.join_code}-${course.version ?? 0}`
-const sessionKey = () => `clipcademy-class-session-${course.join_code}-${course.version ?? 0}`
+const sessionKey = (code = course?.join_code) => `clipcademy-class-session-${code}`
 const save = () => remember.set(progressKey(), JSON.stringify(saved))
-const fresh = () => ({ step: 'question', clip: 0, remediation_state: {}, last_result: null })
+const fresh = () => ({ step: 'question', clip: 0, revision: 0, remediation_state: {}, last_result: null })
 const progress = (obj) => (saved[obj.objective_id] ??= fresh())
 const status = (obj) => {
   const p = saved[obj.objective_id]
@@ -48,9 +49,27 @@ function codeScreen(message) {
 async function load(code) {
   mount(app, h('p', { class: 'note' }, 'Loading your class…'))
   try {
-    course = await api('GET', `/courses/${code}`)
-    sessionId = remember.get(sessionKey()) ?? crypto.randomUUID()
-    remember.set(sessionKey(), sessionId)
+    let session
+    try { session = JSON.parse(remember.get(sessionKey(code)) ?? 'null') } catch { session = null }
+    try {
+      course = await api('GET', `/courses/${code}`, { sessionToken: session?.session_token })
+    } catch (err) {
+      if (!session || err.status !== 401) throw err
+      session = null
+      remember.set(sessionKey(code), null)
+      course = await api('GET', `/courses/${code}`)
+    }
+    if (course.version == null) {
+      sessionId = crypto.randomUUID() // BIO101 remains on its isolated legacy contract.
+      sessionToken = null
+    } else {
+      if (!session || session.version !== course.version || !session.session_id || !session.session_token) {
+        session = await api('POST', `/courses/${code}/sessions`, { body: {} })
+        remember.set(sessionKey(code), JSON.stringify(session))
+      }
+      sessionId = session.session_id
+      sessionToken = session.session_token
+    }
     remember.set(KEY, course.join_code)
     try { saved = JSON.parse(remember.get(progressKey()) ?? '{}') ?? {} } catch { saved = {} }
     const reopen = course.objectives.findIndex((o) => o.objective_id === remember.get(openKey()))
@@ -161,11 +180,17 @@ function questionScreen(oi) {
       const result = await api('POST', `/courses/${course.join_code}/attempts`, { body: {
         attempt_id: attemptId, objective_id: obj.objective_id, question_id: q.question_id,
         selected_choice_id: picked, remediation_state: p.remediation_state, version: course.version,
-        session_id: sessionId, confidence } })
-      setStep(oi, { step: 'feedback', remediation_state: result.remediation_state,
+        version_id: course.version_id,
+        session_id: sessionId, confidence, expected_revision: p.revision ?? 0 }, sessionToken })
+      setStep(oi, { step: 'feedback', revision: result.revision, remediation_state: result.remediation_state,
         last_result: { ...result, confidence,
           answer: `${picked}. ${q.choices.find((c) => c.choice_id === picked).text}` } })
     } catch (err) {
+      if (err.status === 409 && err.snapshot) {
+        setStep(oi, { step: 'question', revision: err.snapshot.revision,
+          remediation_state: err.snapshot.remediation_state, last_result: null })
+        return
+      }
       error.replaceChildren(h('p', { class: 'error-text', role: 'alert' }, `Couldn't check your answer. ${err.message}`),
         err.status === 409 && err.message.includes('class was updated')
           ? h('button', { type: 'button', class: 'secondary', onclick: () => load(course.join_code) }, 'Reload updated class') : null)

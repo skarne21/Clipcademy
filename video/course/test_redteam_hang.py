@@ -3,7 +3,10 @@ import json
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -52,16 +55,45 @@ class FailedGeminiCall(unittest.TestCase):
 
         def transport(url, headers, body):
             calls.append(1)
-            if len(calls) < 3:
+            if len(calls) < 2:
                 raise gemini.ProviderError(429, 'provider debug text')
             return {'candidates': [{'content': {'parts': [{'text': '{"ok": true}'}]}}]}
 
-        client = gemini.Gemini('key', transport=transport, max_calls=3, sleep=lambda seconds: None)
+        client = gemini.Gemini('key', transport=transport, max_calls=2, sleep=lambda seconds: None)
         self.assertEqual(client.generate_json([{'text': 'hi'}]), {'ok': True})
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 2)
         with self.assertRaises(gemini.CallBudgetExceeded):
             client.generate_json([{'text': 'hi'}])
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 2)
+
+    def test_provider_timeout_gets_only_one_retry(self):
+        import gemini
+        calls = []
+        def transport(url, headers, body):
+            calls.append(1)
+            if len(calls) == 1:
+                raise TimeoutError('timeout')
+            return {'candidates': [{'content': {'parts': [{'text': '{"ok":true}'}]}}]}
+        client = gemini.Gemini('key', transport=transport, sleep=lambda seconds: None)
+        self.assertEqual(client.generate_json([{'text': 'x'}]), {'ok': True})
+        self.assertEqual(len(calls), 2)
+
+    def test_provider_calls_are_limited_to_two_concurrent_requests(self):
+        import gemini
+        active, maximum, lock = 0, 0, threading.Lock()
+        def transport(url, headers, body):
+            nonlocal active, maximum
+            with lock:
+                active += 1
+                maximum = max(maximum, active)
+            time.sleep(0.02)
+            with lock:
+                active -= 1
+            return {'candidates': [{'content': {'parts': [{'text': '{"ok":true}'}]}}]}
+        client = gemini.Gemini('key', transport=transport)
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(lambda _: client.generate_json([{'text': 'x'}]), range(6)))
+        self.assertLessEqual(maximum, 2)
 
     def test_non_retryable_bad_request_is_not_repeated(self):
         import gemini

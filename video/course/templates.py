@@ -284,6 +284,8 @@ def validate(clip):
     words = len(narration.split())
     if not MIN_WORDS <= words <= MAX_WORDS:
         errs.append(f'narration has {words} words; it must have {MIN_WORDS}–{MAX_WORDS} words')
+    if len(narration) > 600:
+        errs.append('narration must be at most 600 characters')
     bad = sorted({ch for ch in narration if ch in SYMBOLS})
     if bad:
         errs.append(f'narration contains symbols the voice misreads ({" ".join(bad)}); write them as words')
