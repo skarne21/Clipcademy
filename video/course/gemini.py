@@ -115,9 +115,12 @@ class Gemini:
         self.deadline = deadline
 
     def generate_json(self, parts, system=None, temperature=0.4):
+        # The 4096 maxOutputTokens cap is removed for now: the model's thinking tokens count against it, and a topic
+        # breakdown of a 777 KB PDF stopped at MAX_TOKENS (2,359 thinking + 1,733 reply), cutting the JSON off.
+        # Without it the model's own output limit applies, so course_worker's per-call cost estimate (4096 output
+        # tokens) is no longer an upper bound. Put a larger, per-request cap back with a matching estimate.
         body = {'contents': [{'role': 'user', 'parts': parts}],
-                'generationConfig': {'responseMimeType': 'application/json', 'temperature': temperature,
-                                     'maxOutputTokens': 4096}}
+                'generationConfig': {'responseMimeType': 'application/json', 'temperature': temperature}}
         if system:
             body['systemInstruction'] = {'parts': [{'text': system}]}
         payload = json.dumps(body).encode('utf-8')

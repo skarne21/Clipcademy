@@ -108,6 +108,8 @@ class RealPipeline:
         # attempts for the breakdown, then up to three calls per clip/question pool.
         provider_calls = 2 + max_clips * 3 + objective_limit * 3
         estimated_input_tokens = input_tokens + (provider_calls - 1) * 2048
+        # Assumes 4096 output tokens per call. Gemini requests no longer send maxOutputTokens (see video/course/gemini.py),
+        # so this is an estimate, not a ceiling, until a per-request cap is added back.
         estimated_output_tokens = provider_calls * 4096
         input_rate = float(env.get('CLIPCADEMY_GEMINI_INPUT_USD_PER_MILLION', '0.75'))
         output_rate = float(env.get('CLIPCADEMY_GEMINI_OUTPUT_USD_PER_MILLION', '3.75'))
