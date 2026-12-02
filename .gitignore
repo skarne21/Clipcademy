@@ -9,3 +9,4 @@ video/.env
 data/
 video/courses/
 benchmark/results.json
+/tmp/

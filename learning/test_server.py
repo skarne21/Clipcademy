@@ -60,6 +60,16 @@ class OneServer(unittest.TestCase):
         self.assertEqual(call(self.app, 'GET', '/teacher/courses', headers={'Cookie': cookie})[0], 200)
         self.assertEqual(call(self.app, 'GET', '/courses/ZZZZZZ')[0], 404)
 
+    def test_same_origin_browser_signup_works_without_a_cross_origin_allowlist(self):
+        signup = {'email': 'browser@virginia.edu', 'password': 'a sufficiently long password',
+                  'display_name': 'Browser Student', 'role': 'student'}
+        status, _, _ = call(self.app, 'POST', '/accounts', signup,
+                            headers={'Origin': 'http://localhost:8080', 'Host': 'localhost:8080'})
+        self.assertEqual(status, 202)
+        status, _, _ = call(self.app, 'POST', '/accounts', signup,
+                            headers={'Origin': 'https://other.example', 'Host': 'localhost:8080'})
+        self.assertEqual(status, 403)
+
     def test_data_lives_under_the_data_dir(self):
         status, headers, body = call(self.app, 'POST', '/teacher/session', {'password': TOKEN})
         self.assertEqual(status, 200, body)

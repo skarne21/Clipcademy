@@ -8,6 +8,7 @@ video/.cache
 video/courses
 video/voice-samples
 data
+tmp
 web/dist
 .git
 .claude

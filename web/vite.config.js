@@ -5,7 +5,8 @@ import { resolve } from 'node:path'
 // Against the hosted API: API_TARGET=https://clipcademy.pythonanywhere.com npm run dev
 const target = process.env.API_TARGET ?? 'http://localhost:8000'
 const apiPaths = ['/topics', '/questions', '/attempts', '/events', '/video-jobs', '/media',
-  '/teacher/', '/courses/', '/course-media']
+  '/teacher/', '/courses/', '/course-media',
+  '^/(accounts|classes|plans|feedback|waitlist|testimonials)(/|[?]|$)']
 
 export default defineConfig({
   server: {

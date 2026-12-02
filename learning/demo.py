@@ -104,7 +104,8 @@ def reset(data_dir, reviewer, code=DEFAULT_CODE):
     with store.lock, store.db:
         for table in TABLES:
             store.db.execute(f'DELETE FROM {table} WHERE course_id = ?', (DEMO_ID,))
-        store.db.execute('INSERT INTO courses VALUES (?, ?, ?, ?)', (DEMO_ID, DEMO_TITLE, code, courses.now()))
+        store.db.execute('INSERT INTO courses (course_id,title,join_code,created_at) VALUES (?,?,?,?)',
+                         (DEMO_ID, DEMO_TITLE, code, courses.now()))
     shutil.rmtree(folder, ignore_errors=True)
     questions, clips, files = lessons()
     # Member A's versioned layout: media for a version lives in media/<version_id>/ and each clip record lists the

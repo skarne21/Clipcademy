@@ -129,3 +129,64 @@ cd web && APP=http://localhost:8000 node e2e/showcase.mjs
 ## Backups and restore
 
 `learning/backup.py` snapshots the databases (with SQLite's online backup) and all course media into one archive, and restores it into a new folder with a hash and integrity check. Steps, the restore rehearsal and the release record are in [planning/RELEASE_RUNBOOK.md](planning/RELEASE_RUNBOOK.md).
+
+## Final refresh migration rehearsal
+
+Use an offline backup of the course database and its associated media. Create and verify the destination teacher
+account on the rehearsal copy before running the import.
+
+```sh
+python learning/migrate_refresh.py /path/to/copy/courses.db --teacher-email teacher@virginia.edu --class-name "Imported courses"
+```
+
+The import places unowned courses in one class for the named teacher. It preserves course IDs, draft and approval
+records, and legacy browser session rows. It creates no student memberships or account progress. Repeating the
+command with the same teacher and class name imports only newly eligible courses. Verify that the teacher can open
+the imported units and that class members can access approved content before scheduling the live cutover.
+
+Keep the pre-migration backup available for rollback. The shared teacher password retirement still depends on
+successful account, migration, and cutover acceptance.
+
+## Final refresh account email
+
+Local development writes account messages to the mounted data directory's `emails/` folder. For staging or
+production, [Mailjet Free](https://www.mailjet.com/pricing/) includes SMTP delivery for up to 200 emails per
+day and 6,000 per month.
+
+1. Create a Mailjet Free account and [validate a sender address or domain](https://documentation.mailjet.com/hc/en-us/articles/37251169295003--Quick-Start-with-Mailjet).
+   Use an address you control and have permission to send from.
+2. In Mailjet, open **Account settings → SMTP and SEND API settings** to get the API key and secret key.
+3. Set the following values in your host's deployment environment and restart ClipCademy.
+
+- `CLIPCADEMY_EMAIL_MODE=mailjet`
+- `CLIPCADEMY_PUBLIC_URL` with the app's HTTPS origin
+- `CLIPCADEMY_MAILJET_FROM` with your verified sender address
+- `CLIPCADEMY_MAILJET_API_KEY` and `CLIPCADEMY_MAILJET_SECRET_KEY` with the Mailjet SMTP credentials
+
+The deployment host must allow outbound SMTP on port 587. Mailjet delivery uses STARTTLS and disables open and
+click tracking. The email links open `/verify#token=…` and `/reset-password#token=…`. The React pages read the
+fragment and submit the token to the account API.
+
+Existing AWS SES deployments can use `CLIPCADEMY_EMAIL_MODE=ses` with `CLIPCADEMY_PUBLIC_URL`,
+`CLIPCADEMY_SES_REGION`, `CLIPCADEMY_SES_FROM`, `CLIPCADEMY_SES_SMTP_USER`, and
+`CLIPCADEMY_SES_SMTP_PASSWORD`. If SES is in its sandbox, verify the test recipient as well.
+
+## Final refresh release checks
+
+1. Set the site's HTTPS origin in `CLIPCADEMY_ALLOWED_ORIGINS` and `CLIPCADEMY_PUBLIC_URL`. Confirm that the
+   React build consumes the [refresh API handoff](planning/FINAL_REFRESH_API_HANDOFF.md).
+2. On staging, verify the named teacher's account and a student test account using the configured sender.
+   Exercise password reset and sign-out. Treat successful file-outbox testing as local evidence only.
+3. Rehearse the migration with the teacher account and a copy of the database and media. Walk through class
+   joining, outline approval, generation, review, publication, student progress, and an approved replacement.
+   Review a representative clip from each style, including provider voice access and captions.
+4. After the walkthrough passes, remove `CLIPCADEMY_TEACHER_TOKEN` from the refresh deployment and restart it.
+   Verify that the old shared login is disabled and a verified teacher can still manage owned classes.
+   Record the credential-free API checks with:
+
+   ```sh
+   python learning/preflight.py --refresh --url https://your-staging-host --json release-evidence/refresh-cutover.json
+   ```
+
+   This command checks the refresh API and the shared-login state. Store the staging browser and email delivery results
+   separately with the release evidence.
