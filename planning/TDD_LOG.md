@@ -275,3 +275,31 @@ topic breakdown) are shown with underscores replaced by spaces.
 
 **Review of the generated tests by a team member: pending.**
 
+
+## Final refresh, Team Member B (B1–B8, US-62–US-84): React app screens
+
+Built test-first on branch `final-refresh-0`, before Member A's endpoints existed. The screens run against a mock
+server (`web/src/app/api/mock.js`) that implements [`FINAL_REFRESH_API_CONTRACT.md`](FINAL_REFRESH_API_CONTRACT.md).
+That contract is now what Member A's API has to satisfy. Tests: Vitest, jsdom and Testing Library in
+`web/src/app/test/`, run with `npm test` in `web/`. Each package below was red before its code was written.
+
+| Package | Red | Green | What the tests caught |
+|---|---|---|---|
+| B1 shell, components, API client | `components`, `shell` and `api` test files failed to load (no `App.jsx`, `ui.jsx` or `client.js`) | 52 pass | Sign-out raced the protected-route redirect and landed on /signin. A deliberate sign-out now goes home. |
+| B2 accounts, classes, dashboards | 28 failed (placeholder pages) | 80 pass | The unit link's accessible name read "ContinueDNA replication"; it now has an aria-label. |
+| B3/B4 upload, outline, pickers, review | 15 failed (placeholder unit page) | 95 pass | — |
+| B5 player | 9 failed | 104 pass | The mock's update notice counted an edited question as also removed; it now counts by question ID. The feedback redirect ran during render; it now runs in an effect. |
+| B5 walkthrough | 6 failed, 1 passed trivially ("no dialog for signed-out visitors" is true of a placeholder) | 111 pass | — |
+| B6 feedback, Premium, testimonials, admin | 8 failed, 1 passed trivially (hiding empty testimonials); the pilot-results test shows the section can render | 120 pass | The email prefill ran before the session loaded. |
+| B7 PWA | `pwa.test.js` failed to load (no `pwa.js`, manifest or `sw.js`) | 145 pass | — |
+| US-84 UX review fixes | Shared-tab welcome (F1): 1 failed. Published-unit disclosure (F2) and "of 2 topics" (F5): 2 failed | 146 pass | F1 was found by the browser e2e, not a unit test. F1 was also checked red by restoring the old code. |
+
+B7 browser port (US-78): `web/e2e/react-app.mjs` covers:
+- teacher sign-up through publishing
+- a student joining from the share link and answering
+- resuming after a reload
+- no console errors
+
+It passes against the mock. Writing it turned up F1. Running it against the real API waits for Member A.
+
+**Review of the generated tests by a team member: pending.**

@@ -1,0 +1,52 @@
+{
+  "polymerase-3prime": {
+    "source": "dna_replication.intro_1.d11ca1d4537082b5",
+    "transcript": "Where do new pieces of DNA get added? Meet DNA polymerase. It builds the new strand. A strand has two ends, 5-prime and 3-prime. Polymerase only works at one of them. Think of a train that only boards at the back. New pieces join the 3-prime end. Click. Click. Click. DNA polymerase adds new pieces only to the 3-prime end. So which way does it grow? Swipe.",
+    "duration_seconds": 26.625,
+    "source_refs": [
+      "L19-p1"
+    ]
+  },
+  "needs-a-start": {
+    "source": "dna_replication.intro_3.b851453dec165565",
+    "transcript": "Can DNA polymerase start a new strand from scratch? Let's test it. Here's a bare template. No new strand yet. DNA polymerase shows up, ready to build. But there's no 3-prime end to add to. It's stuck. Like a zipper with nothing to start it. DNA polymerase can't start a new strand from nothing. So who starts it? Swipe.",
+    "duration_seconds": 24.208,
+    "source_refs": [
+      "L19-p1"
+    ]
+  },
+  "primase-primer": {
+    "source": "dna_replication.intro_4.af2c8908cd9274f4",
+    "transcript": "So who starts the new strand? Meet primase. Primase can start from scratch. It lays down a short piece of RNA called a primer. Like the first brick the rest stack on. Now DNA polymerase has a 3-prime end. It adds DNA right onto the primer. Primase makes a short RNA primer, and DNA polymerase builds onto it. Swipe for the recap.",
+    "duration_seconds": 23.208,
+    "source_refs": [
+      "L19-p1",
+      "L19-p2"
+    ]
+  },
+  "direction-fix-1": {
+    "source": "dna_replication.direction_followup.195dba1dd79e03bd",
+    "transcript": "Let's fix this one. Find the two ends of the new strand. This end is 5-prime. This end is 3-prime. Now watch where new pieces go. Every single one joins the 3-prime end. Like a line where people only join at the back. The 5-prime end never changes. Adding at the 3-prime end means DNA grows 5-prime to 3-prime. Now try the question again.",
+    "duration_seconds": 20.917,
+    "source_refs": [
+      "L19-p1"
+    ]
+  },
+  "direction-fix-2": {
+    "source": "dna_replication.direction_followup_2.68f4109f25ede7bc",
+    "transcript": "Let's test the wrong idea. Can a new piece join the 5-prime end? Try it. Nope. It bounces right off. Now try the 3-prime end. Click. It fits. Like a puzzle piece that only fits on one side. Pieces always join the 3-prime end, so DNA grows 5-prime to 3-prime. Now try the question again.",
+    "duration_seconds": 22,
+    "source_refs": [
+      "L19-p1"
+    ]
+  },
+  "primer-fix-1": {
+    "source": "dna_replication.primer_followup.e98903ec583f4b42",
+    "transcript": "Here's the problem. A bare template has no new strand. DNA polymerase can't begin here. It needs a 3-prime end to add to. So primase steps in. It lays down a short RNA primer. Think of it as a starter block. Now polymerase has a 3-prime end. It extends the primer with DNA. Now try the question again.",
+    "duration_seconds": 20.875,
+    "source_refs": [
+      "L19-p1",
+      "L19-p2"
+    ]
+  }
+}

@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0f1729" />
+    <title>Offline · ClipCademy</title>
+    <style>
+      body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #fbfaf7; color: #0f1729;
+        font: 16px/1.55 ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; padding: 24px; }
+      main { max-width: 420px; text-align: center; }
+      h1 { font-family: 'Iowan Old Style', Palatino, Georgia, serif; font-weight: 500; font-size: 2rem; margin: 0 0 8px; }
+      p { color: #5c6577; }
+      button { min-height: 44px; padding: 0 20px; border-radius: 999px; border: 0; background: #0f1729; color: #fff; font: 600 1rem/1 inherit; cursor: pointer; }
+      button:focus-visible { outline: 3px solid #1f4fd8; outline-offset: 2px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>You’re offline</h1>
+      <p>ClipCademy needs a connection to load your classes, clips and progress. Your answers are saved on the server, so nothing is lost.</p>
+      <button type="button" onclick="location.reload()">Try again</button>
+    </main>
+  </body>
+</html>
