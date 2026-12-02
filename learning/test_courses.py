@@ -357,6 +357,27 @@ class Uploads(Platform):
 
 
 class Jobs(Platform):
+    def test_generation_accepts_topic_cap_and_teacher_splitting_preference(self):
+        course = self.new_course('Topic controls')
+        self.upload(course['course_id'], 'notes.txt', b'one lecture per chapter')
+        status, _, job = call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate",
+                             {'topic_cap': 6, 'splitting_instructions': 'one topic per chapter'}, AUTH)
+        self.assertEqual(status, 202)
+        self.assertEqual(job['preflight']['topic_cap'], 6)
+        self.assertEqual(job['preflight']['splitting_instructions'], 'one topic per chapter')
+
+    def test_topic_cap_and_splitting_instruction_validation_happens_before_queue(self):
+        course = self.new_course('Invalid topic controls')
+        self.upload(course['course_id'], 'notes.txt', b'notes')
+        for cap in (0, 11, True, 1.5, '5'):
+            status, _, body = call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate",
+                                   {'topic_cap': cap}, AUTH)
+            self.assertEqual(status, 400, (cap, body))
+        status, _, body = call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate",
+                               {'topic_cap': 4, 'splitting_instructions': 'x' * 1001}, AUTH)
+        self.assertEqual(status, 400, body)
+        self.assertIsNone(self.store.latest_job(course['course_id']))
+
     def test_generate_needs_material(self):
         course = self.new_course()
         self.assertEqual(call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)[0], 400)

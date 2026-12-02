@@ -2,6 +2,7 @@ import json
 import sys
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -51,9 +52,10 @@ class SourceEvaluation(unittest.TestCase):
         self.assertTrue(result['release_gate_pass'])
 
     def test_evaluation_scores_source_checks_and_persists_model_prompt_and_result(self):
-        with tempfile.TemporaryDirectory() as folder:
+        with tempfile.TemporaryDirectory() as folder, ExitStack() as cleanup:
+            # Keep the connection lifetime inside the temporary directory on Windows.
             store = courses.CourseStore(Path(folder) / 'courses.db')
-            self.addCleanup(store.db.close)
+            cleanup.callback(store.db.close)
             dataset = {'eval_set_version': 'test-v1', 'golden': [
                 {'case_id': str(i), 'source': 'Water boils at 100 degrees Celsius.',
                  'excerpt': 'Water boils at 100 degrees Celsius.', 'teacher_verdict': 'supported'}

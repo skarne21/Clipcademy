@@ -23,6 +23,8 @@ sys.path.insert(0, str(HERE))
 
 import course_worker  # noqa: E402
 import courses  # noqa: E402
+import accounts  # noqa: E402
+import account_mail  # noqa: E402
 
 TYPES = {'.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.html': 'text/html',
          '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2', '.png': 'image/png',
@@ -72,9 +74,14 @@ def make_server_app(data_dir, web_dist, teacher_token, pipeline=None, start_work
                              admin_token=os.environ.get('CLIPCADEMY_ADMIN_TOKEN'),
                              video_app=biology._load_video_app())
     store = courses.CourseStore(data_dir / 'courses.db')
+    account_store = accounts.AccountStore(
+        data_dir / 'courses.db', data_dir / 'emails', connection=store.db, lock=store.lock,
+        mail_delivery=account_mail.from_environment())
     worker = course_worker.Worker(store, data_dir, pipeline, autostart=start_worker)
     platform = courses.make_courses_app(store, data_dir, teacher_token, worker,
-                                        allowed_origins=_env_list('CLIPCADEMY_ALLOWED_ORIGINS'))
+                                        account_store=account_store,
+                                        allowed_origins=_env_list('CLIPCADEMY_ALLOWED_ORIGINS'),
+                                        admin_token=os.environ.get('CLIPCADEMY_ADMIN_TOKEN'))
     find, serve = static_app(web_dist)
 
     def application(environ, start_response):

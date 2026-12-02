@@ -1,0 +1,19 @@
+{
+  "styles": {
+    "stick_figure": {"label": "Stick figure", "tier": "free"},
+    "whiteboard": {"label": "Whiteboard drawing", "tier": "premium"},
+    "props": {"label": "Stick figure with props", "tier": "premium"}
+  },
+  "characters": {
+    "nerd": {"label": "Nerd", "tier": "free", "color": "#7843a8", "direction": "Curious and bright. Make one supported detail feel surprising."},
+    "strict_teacher": {"label": "Strict teacher", "tier": "free", "color": "#a83e44", "direction": "Precise and measured. Ask the learner to recall a specific supported detail."},
+    "chill_brother": {"label": "Chill older brother", "tier": "free", "color": "#23816b", "direction": "Relaxed and encouraging. Explain the core idea in plain speech."},
+    "jock": {"label": "Jock", "tier": "premium", "color": "#2574ad", "direction": "Energetic and encouraging. Use the energy of a coach giving a short pep talk."},
+    "caring_uncle": {"label": "Strict but caring uncle", "tier": "premium", "color": "#a06632", "direction": "Steady and direct. Give one concise reminder followed by encouragement."},
+    "commentator": {"label": "Sports commentator", "tier": "premium", "color": "#9c344f", "direction": "Describe the sequence in brisk play-by-play language."},
+    "storyteller": {"label": "Storytime narrator", "tier": "premium", "color": "#6e54b5", "direction": "Tell a calm miniature story constrained to the source facts."},
+    "trailer": {"label": "Dramatic movie trailer", "tier": "premium", "color": "#404d73", "direction": "Use dramatic pauses and a concise reveal without exaggerating the facts."},
+    "detective": {"label": "Detective", "tier": "premium", "color": "#785a43", "direction": "Introduce each supported clue in order and draw a precise conclusion."}
+  },
+  "props": ["beaker", "magnifier", "book", "ruler"]
+}

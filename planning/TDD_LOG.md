@@ -303,3 +303,141 @@ B7 browser port (US-78): `web/e2e/react-app.mjs` covers:
 It passes against the mock. Writing it turned up F1. Running it against the real API waits for Member A.
 
 **Review of the generated tests by a team member: pending.**
+
+## Final refresh: Member A account and class foundation (US-62–US-68, partial)
+
+Tests were added in `learning/test_accounts.py` before implementing each account capability. The red runs caught missing
+scrypt helpers, account storage, session storage, account API routing, the five-attempt sign-in limiter, the new-device
+code flow, teacher-account authorization, and account deletion. Each was implemented after its failing test.
+
+For US-67, the class API test first failed with a missing route (404). For US-68, the class-unit test first failed with
+a missing create endpoint (404); the account ownership test first showed that another teacher could list the course.
+Those tests drove class ownership, class membership, unit lifecycle routes, and course ownership filters.
+
+Green evidence on the current checkout:
+
+- `learning/test_accounts.py`: 25 tests pass. Coverage includes strict UVA domain matching, salted scrypt, unverified
+  signup, generic duplicate-signup response, hashed expiring verification and sign-in codes, five-attempt limits,
+  remembered-device sign-in, server-side sessions, CSRF, password reset/session revocation, teacher API access, and
+  account deletion with aggregate-only attempt retention. It also checks class creation, join-code rotation, multiple
+  memberships, roster privacy, student removal, unit rename/reorder/archive, approved-only student class listing, and
+  teacher course isolation.
+- `learning/test_courses.py`: 61 tests pass after the account and class schema additions.
+- Latest combined regression command included the class ownership/unit tests plus `learning.test_courses`: 63 tests
+  passed. The latest separate account run passed all 25 account tests.
+
+Follow-up red tests exposed a second SQLite connection, missing server routing for student class endpoints, and
+legacy credentials exposing class units. The account store now shares the course connection and lock, the server
+mounts class routes, and direct class unit access is checked against ownership or membership. The migration test
+first failed with a missing migration module and now passes. It checks a verified teacher target, an idempotent
+rerun, preservation of browser session rows, and no inferred student memberships.
+
+Still open in A1: the transactional email provider, audit events, a rehearsal with deployment data, and shared
+password retirement. Still open in A2: account ownership of individual student progress sessions and durable
+dashboard progress. US-62–US-68 and all dependent stories remain open.
+
+## Final refresh: topic cap and splitting preference (US-72, partial)
+
+The new tests first failed because invalid caps were queued, the generation response did not retain the settings, and
+the pipeline did not accept splitting guidance. After implementation:
+
+- `learning.test_courses.Jobs.test_generation_accepts_topic_cap_and_teacher_splitting_preference` and
+  `test_topic_cap_and_splitting_instruction_validation_happens_before_queue` pass. The API accepts only integer caps
+  from 1–10, limits optional guidance to 1,000 characters, and records both settings in the queued job metadata.
+- `video.course.test_generate.Import.test_topic_limit_and_teacher_guidance_are_in_the_outline_prompt` passes. The
+  prompt includes the cap and quotes teacher guidance as a preference, not a system instruction; uploaded material
+  remains explicitly untrusted input.
+
+US-73's cheap outline endpoint, mismatch explanation, teacher accept/edit/cancel flow, and paid-generation gate have
+not been implemented. Cost/time/clip estimates are also still open. US-72 and US-73 remain open.
+
+## Final refresh: supporting product data APIs (US-79, US-80, US-82; partial)
+
+The first `learning/test_feedback.py` run failed because the account app had no admin-token setting. The added tests also
+exercise validation, persistence, rate limits, filtering, and publication state. A later red test showed an unapproved
+Origin could submit feedback (201); the origin guard was extended before re-running the suite.
+
+Green: all 5 tests in `learning/test_feedback.py` pass. They cover feedback rating/text validation and per-IP throttling,
+admin-only rating filters, plain-text feedback retention, waitlist email/role validation and admin listing, testimonials
+hidden until permission is recorded and an admin publishes, and rejection of unapproved cross-origin intake.
+
+Regression evidence: `python -m unittest learning.test_accounts learning.test_feedback learning.test_courses
+video.course.test_generate -v` passed 126 tests on the current checkout.
+
+Open: plan/style/character entitlements (US-79, A5) and the UI's escaped rendering for feedback (Member B). No
+testimonial is seeded; records require an admin-provided permission date and remain unpublished by default.
+
+## Final refresh follow-up
+
+- US-63: SES tests first failed because the adapter did not exist. The adapter now uses STARTTLS, region-specific
+  SMTP credentials, and an HTTPS app origin. Local account tests still use a file outbox. Live SES remains unverified.
+- US-73: the API test first queued generation without an outline. Account-owned courses now require the latest
+  outline ID, verify uploaded file hashes, and consume approval after queueing. Cancel via DELETE on the outline
+  endpoint. The pipeline reuse test first failed on an unsupported argument and now passes without a second
+  breakdown call. The outline estimates are approximate and the paid job still uses provider preflight limits.
+- US-79: the plans endpoint test first returned 404. It now returns Free and Coming soon, with estimated quantities
+  and a waitlist path. Feature enforcement remains open with the renderer catalog.
+- US-69: repeated session creation initially returned different session IDs for the same student. Account-backed
+  units now persist one session per signed-in student and unit. Attempts check the account that owns that session.
+  The student dashboard now returns progress for each approved unit. The teacher class endpoint summarizes the
+  same data by student and unit. The dashboard test first failed on the missing progress field.
+- US-66: the deletion test first found an account session remained after deletion. Student deletion now removes
+  class memberships, progress, and attempt rows, and retains the aggregate attempt count.
+
+- US-71: the refresh progress test first returned the old approved version after republication. Account-backed
+  sessions advance on load, map satisfied questions by stable objective and question IDs, make new questions
+  available, and return a current snapshot on stale attempts. Legacy pilot sessions keep their pinned versions.
+  Raw attempt records retain their original version ID. The later retention regression below covers preserving
+  account answers when superseded media is removed.
+- US-75: the background test first failed because accepted topic choices never reached the clip. Topic background
+  IDs are now validated and passed to the renderer, which draws original Campus and City Skyline scenery behind
+  the board. The generation and template tests, and the Remotion TypeScript check, passed. The screenshot layout
+  check was skipped because Pillow was unavailable in the test environment.
+
+## Final refresh media and integration follow-up
+
+- US-74 and US-76: the first storyboard test rejected the new prop cue and the voice test found no fixed voice
+  selector. Added catalog validation, timed board strokes and props, character accessories and style cards,
+  and nine distinct, fixed ElevenLabs Infinity voices. The Remotion type check and the representative new style
+  frame test passed using installed Chrome.
+- US-79: the API test initially let a Free teacher queue a Premium style. It now rejects inaccessible and
+  unknown selections and accepts Premium styles and characters after an admin grants the pilot flag.
+- US-67: the generated invitation URL initially returned 404. An authenticated student can now preview the link
+  without joining and then join idempotently using a CSRF-protected POST.
+- US-72: the test initially found no shared pricing method. The outline and generation preflight now use the
+  same source-size, voice, and configured-rate model.
+- US-62 to US-64: tests exposed the unrecoverable signup after a delivery timeout and per-account rate limits
+  using a noncanonical email key. Retrying the signup now works, and equivalent email spellings share a limit.
+- US-71: the expanded regression initially lost answer history after old media cleanup. Account attempts now
+  retain stable question identities, and progress lists answers only for questions present in the active version.
+- US-68: the media access test initially denied a published clip to its owner. The owner's account now passes the
+  access boundary, while a teacher from another class still receives 404.
+
+## Final refresh end-to-end acceptance audit
+
+- Same-origin signup first returned 403 with an empty cross-origin allowlist. The server now accepts the
+  request's own origin, while other origins still require an explicit allowlist entry.
+- The real localhost walkthrough first found a missing account restoration endpoint, a missing clip-view
+  endpoint, and a retained answer that did not appear in the class dashboard count. The walkthrough now covers
+  all three, including idempotent clip views and stale clip version rejection.
+- The Vite proxy test first failed for `/accounts`. The development server now forwards all refresh API
+  groups. The proxy test and production web build pass.
+- The live Gemini canary generated one topic with a rationale and exact quotes from synthetic notes. All nine
+  ElevenLabs character voices returned audio and alignment data from the synthesis endpoint.
+- The production media canary rendered a captioned 720 × 1280 whiteboard clip in 21.292 seconds of playback.
+  Its longest still interval was 2.34 seconds, within the 3-second limit.
+- The expanded offline regression run passed 317 tests, including the real localhost walkthrough and legacy
+  red-team and source-evaluation checks. The legacy course benchmark passed all 25 cases and 144 assertions.
+- The refresh cutover test first lacked a dedicated smoke command and a way to distinguish disabled login from
+  invalid credentials. The showcase smoke also caught a schema-dependent demo insert. After both fixes the
+  two localhost walkthroughs, server tests, and demo tests passed together (17 tests).
+
+- US-63: the Mailjet tests first failed because the app rejected the new email mode. After the SMTP
+  adapter passed, assertions for disabling Mailjet's open and click tracking failed until the headers
+  were added. All 48 account mail, account, and server tests then passed. Live delivery still needs
+  a verified sender, deployment credentials, and a staging inbox check.
+
+- The pre-push video suite found a legacy asset fingerprint mismatch for 35 previously rendered
+  biology clips. The same test failed on a clean snapshot of the pre-refresh branch tip, with
+  the same 35 missing fingerprint matches.
+

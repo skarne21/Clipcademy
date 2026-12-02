@@ -234,7 +234,7 @@ The refresh spec says work proceeds on its defaults until changed. Confirm the d
 | Decision in `FINAL_REFRESH_SPEC.md` | Current default | Affected tasks / likely effect |
 | --- | --- | --- |
 | Email verification at sign-in (Q1.1) | Emailed code for a new device or after 30 days | A1, B2; changes email, device-trust, session and recovery flows. |
-| Transactional email vendor | Resend or AWS SES | A1; provider setup, deliverability and production acceptance are external dependencies. |
+| Transactional email vendor | Mailjet Free | A1; sender verification, deployment credentials, and live delivery acceptance are external dependencies. |
 | Student class joining (Q1.3) | Signed-in student joins once by code or share link | A2, B2; affects deep links, attribution and membership edge cases. |
 | Teacher-role eligibility | Any verified `@virginia.edu` user may choose teacher role during pilot | A1, B2; changes role assignment and abuse/admin expectations. |
 | Topic cap | 1–10 topics | A4, B3; estimates assume ten-topic cap and the stated cost/time estimate is accurate. |

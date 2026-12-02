@@ -8,8 +8,7 @@ import { resolve } from 'node:path'
 const target = process.env.API_TARGET ?? 'http://localhost:8000'
 const apiPaths = ['/topics', '/questions', '/attempts', '/events', '/video-jobs', '/media',
   '/teacher/', '/courses/', '/course-media',
-  // planning/FINAL_REFRESH_API_CONTRACT.md
-  '/auth/', '/classes', '/units/', '/catalog', '/feedback', '/waitlist', '/admin/', '/testimonials']
+  '^/(accounts|classes|plans|feedback|waitlist|testimonials)(/|[?]|$)']
 
 export default defineConfig({
   plugins: [react()],

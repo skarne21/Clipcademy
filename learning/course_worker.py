@@ -58,6 +58,67 @@ class RealPipeline:
         import course_tts
         course_tts.reset_metrics()
 
+    def generation_budget(self, materials, objective_limit, voice_engine):
+        env = self.env if self.env is not None else os.environ
+        if len(materials) > 2 or any(not path.is_file() for path in materials):
+            raise RuntimeError('source file limit exceeded')
+        raw_bytes = sum(path.stat().st_size for path in materials)
+        if raw_bytes > 24 * 1024 * 1024:
+            raise RuntimeError('source bytes exceed the pilot limit')
+        input_tokens = 0
+        for path in materials:
+            content = path.read_bytes()
+            if path.suffix.lower() == '.pdf':
+                pages = len(__import__('re').findall(rb'/Type\s*/Page\b', content))
+                if not 1 <= pages <= 100:
+                    raise RuntimeError('PDF page limit exceeded')
+                input_tokens += pages * 5000
+            else:
+                input_tokens += math.ceil(len(content.decode('utf-8')) / 3)
+
+        clips_per_objective = 9
+        max_clips = objective_limit * clips_per_objective
+        # A successful transient retry may still be followed by one schema repair: two
+        # attempts for the breakdown, then up to three calls per clip/question pool.
+        provider_calls = 2 + max_clips * 3 + objective_limit * 3
+        estimated_input_tokens = input_tokens + (provider_calls - 1) * 2048
+        # Assumes 4096 output tokens per call. Gemini requests no longer send maxOutputTokens (see video/course/gemini.py),
+        # so this is an estimate, not a ceiling, until a per-request cap is added back.
+        estimated_output_tokens = provider_calls * 4096
+        input_rate = float(env.get('CLIPCADEMY_GEMINI_INPUT_USD_PER_MILLION', '0.75'))
+        output_rate = float(env.get('CLIPCADEMY_GEMINI_OUTPUT_USD_PER_MILLION', '3.75'))
+        voice_rate = float(env.get('CLIPCADEMY_TTS_USD_PER_1000_CHARS', '0.10'))
+        rate_keys = ('CLIPCADEMY_GEMINI_INPUT_USD_PER_MILLION', 'CLIPCADEMY_GEMINI_OUTPUT_USD_PER_MILLION',
+                     'CLIPCADEMY_TTS_USD_PER_1000_CHARS')
+        if date.today() > date.fromisoformat(PRICING_VALID_THROUGH) and not all(key in env for key in rate_keys):
+            raise RuntimeError('provider pricing snapshot is expired; configure all provider pricing rates')
+        cost_cap = float(env.get('CLIPCADEMY_COST_CAP_USD', '5.00'))
+        if not all(math.isfinite(v) and v >= 0 for v in (input_rate, output_rate, voice_rate)) \
+                or not math.isfinite(cost_cap) or cost_cap <= 0:
+            raise RuntimeError('cost estimate configuration is invalid')
+        tts_chars = max_clips * 600 if voice_engine == 'elevenlabs' else 0
+        estimate = (estimated_input_tokens * input_rate + estimated_output_tokens * output_rate) / 1_000_000
+        estimate += (tts_chars * 2 * voice_rate) / 1000  # reserve a full transient TTS retry
+        estimate *= 1.2  # 20% contingency for tokenization and provider accounting variance
+        return {'estimated_cost_usd': round(estimate, 4), 'cost_cap_usd': cost_cap,
+                'pricing_snapshot': env.get('CLIPCADEMY_PRICING_SNAPSHOT') or
+                (PRICING_SNAPSHOT_DATE if not all(key in env for key in rate_keys) else 'environment-rates'),
+                'estimated_input_tokens': estimated_input_tokens,
+                'estimated_output_tokens': estimated_output_tokens, 'estimated_tts_characters': tts_chars,
+                'tts_characters_budget': tts_chars * 2,
+                'gemini_input_usd_per_million': input_rate, 'gemini_output_usd_per_million': output_rate,
+                'tts_usd_per_1000_characters': voice_rate,
+                'provider_calls_max': provider_calls, 'max_clips': max_clips,
+                'max_objectives': objective_limit}
+
+    def estimate_outline(self, materials, topic_count):
+        import render_course
+        env = self.env if self.env is not None else os.environ
+        voice_engine = env.get('CLIPCADEMY_VOICE') or render_course.base.TEMPLATE['tts']['engine']
+        budget = self.generation_budget(materials, topic_count, voice_engine)
+        return {'max_clips': budget['max_clips'], 'approx_seconds': topic_count * 90,
+                'approx_usd': budget['estimated_cost_usd'], 'cost_cap_usd': budget['cost_cap_usd']}
+
     def preflight(self, course, materials, courses_root, store):
         """Verify credentials, limits, disk and a conservative cost ceiling without calling providers."""
         import gemini
@@ -85,48 +146,8 @@ class RealPipeline:
             if not voice_id:
                 raise RuntimeError('voice configuration missing')
 
-        if len(materials) > 2 or any(not path.is_file() for path in materials):
-            raise RuntimeError('source file limit exceeded')
-        raw_bytes = sum(path.stat().st_size for path in materials)
-        if raw_bytes > 24 * 1024 * 1024:
-            raise RuntimeError('source bytes exceed the pilot limit')
-        input_tokens = 0
-        for path in materials:
-            content = path.read_bytes()
-            if path.suffix.lower() == '.pdf':
-                pages = len(__import__('re').findall(rb'/Type\s*/Page\b', content))
-                if not 1 <= pages <= 100:
-                    raise RuntimeError('PDF page limit exceeded')
-                input_tokens += pages * 5000
-            else:
-                input_tokens += math.ceil(len(content.decode('utf-8')) / 3)
-
-        # The pilot permits two objectives, five intro clips and two remediation pairs each.
-        objective_limit, clips_per_objective = 2, 9
-        max_clips = objective_limit * clips_per_objective
-        # A successful transient retry may still be followed by one schema repair: two
-        # attempts for the breakdown, then up to three calls per clip/question pool.
-        provider_calls = 2 + max_clips * 3 + objective_limit * 3
-        estimated_input_tokens = input_tokens + (provider_calls - 1) * 2048
-        # Assumes 4096 output tokens per call. Gemini requests no longer send maxOutputTokens (see video/course/gemini.py),
-        # so this is an estimate, not a ceiling, until a per-request cap is added back.
-        estimated_output_tokens = provider_calls * 4096
-        input_rate = float(env.get('CLIPCADEMY_GEMINI_INPUT_USD_PER_MILLION', '0.75'))
-        output_rate = float(env.get('CLIPCADEMY_GEMINI_OUTPUT_USD_PER_MILLION', '3.75'))
-        voice_rate = float(env.get('CLIPCADEMY_TTS_USD_PER_1000_CHARS', '0.10'))
-        rate_keys = ('CLIPCADEMY_GEMINI_INPUT_USD_PER_MILLION', 'CLIPCADEMY_GEMINI_OUTPUT_USD_PER_MILLION',
-                     'CLIPCADEMY_TTS_USD_PER_1000_CHARS')
-        if date.today() > date.fromisoformat(PRICING_VALID_THROUGH) and not all(key in env for key in rate_keys):
-            raise RuntimeError('provider pricing snapshot is expired; configure all provider pricing rates')
-        cost_cap = float(env.get('CLIPCADEMY_COST_CAP_USD', '5.00'))
-        if not all(math.isfinite(v) and v >= 0 for v in (input_rate, output_rate, voice_rate)) \
-                or not math.isfinite(cost_cap) or cost_cap <= 0:
-            raise RuntimeError('cost estimate configuration is invalid')
-        tts_chars = max_clips * 600 if voice_engine == 'elevenlabs' else 0
-        estimate = (estimated_input_tokens * input_rate + estimated_output_tokens * output_rate) / 1_000_000
-        estimate += (tts_chars * 2 * voice_rate) / 1000  # reserve a full transient TTS retry
-        estimate *= 1.2  # 20% contingency for tokenization and provider accounting variance
-        if estimate > cost_cap:
+        budget = self.generation_budget(materials, int(course.get('topic_cap', 2)), voice_engine)
+        if budget['estimated_cost_usd'] > budget['cost_cap_usd']:
             raise RuntimeError('estimated generation spend exceeds the configured cap')
 
         active_id = store.active_version_id(course['course_id'])
@@ -146,16 +167,7 @@ class RealPipeline:
                 'voice_engine': voice_engine,
                 'renderer_version': renderer_digest.hexdigest()[:16],
                 'style_version': str(template.get('version', 'unknown')),
-                'estimated_cost_usd': round(estimate, 4), 'cost_cap_usd': cost_cap,
-                'pricing_snapshot': env.get('CLIPCADEMY_PRICING_SNAPSHOT') or
-                (PRICING_SNAPSHOT_DATE if not all(key in env for key in rate_keys) else 'environment-rates'),
-                'estimated_input_tokens': estimated_input_tokens,
-                'estimated_output_tokens': estimated_output_tokens, 'estimated_tts_characters': tts_chars,
-                'tts_characters_budget': tts_chars * 2,
-                'gemini_input_usd_per_million': input_rate, 'gemini_output_usd_per_million': output_rate,
-                'tts_usd_per_1000_characters': voice_rate,
-                'provider_calls_max': provider_calls, 'deadline_seconds': 1800,
-                'max_objectives': objective_limit, 'required_questions_per_objective': 2,
+                **budget, 'deadline_seconds': 1800, 'required_questions_per_objective': 2,
                 'required_followups': True}
 
     def client(self):
@@ -164,16 +176,30 @@ class RealPipeline:
             kwargs = {'env': self.env} if self.env is not None else {}
             if self.env_file is not None:
                 kwargs['env_file'] = self.env_file
+            limit = 302 if 'approved_breakdown' in self.metadata else 100
             self._client = gemini.Gemini(gemini.load_key(**kwargs), job_id=self.job_id,
                                          model=self.metadata.get('model_id') or None,
-                                         max_calls=min(100, int(self.metadata.get('provider_calls_max', 100))),
+                                         max_calls=min(limit, int(self.metadata.get('provider_calls_max', 100))),
                                          deadline=self.deadline)
         return self._client
+
+    def propose_outline(self, course, materials, topic_cap, splitting_instructions):
+        import gemini
+        import generate
+        env = self.env if self.env is not None else os.environ
+        key = gemini.load_key(env=env, env_file=self.env_file or gemini.ENV_FILE)
+        client = gemini.Gemini(key, model=env.get('GEMINI_MODEL') or gemini.PILOT_MODEL,
+                               max_calls=2, deadline=time.monotonic() + 45)
+        return generate.propose_breakdown(course['course_id'], materials, client, course['title'], topic_cap,
+                                          splitting_instructions, review=True)
 
     def generate(self, course_id, title, materials, courses_root, progress=None, version_id=None):
         import generate
         return generate.generate(course_id, materials, client=self.client(), root=courses_root, title=title,
-                                 max_objectives=2, workers=2, progress=progress, version_id=version_id)
+                                 max_objectives=int(self.metadata.get('topic_cap', 2)), workers=2, progress=progress,
+                                 version_id=version_id,
+                                 splitting_instructions=self.metadata.get('splitting_instructions', ''),
+                                 approved_breakdown=self.metadata.get('approved_breakdown'))
 
     def questions(self, course_id, breakdown, progress=None):
         import questions
@@ -278,6 +304,11 @@ class Worker:
                 self.pipeline.start_job(jid, job.get('metadata_json'))
             course = self.store.course(cid)
             uploads = sorted((self.root / cid / 'uploads').glob('*'))
+            approved_sources = json.loads(job.get('metadata_json') or '{}').get('approved_sources')
+            if approved_sources is not None:
+                uploads = [path for path in uploads if path.name in approved_sources]
+                if {path.name: _sha256_file(path) for path in uploads} != approved_sources:
+                    raise RuntimeError('accepted outline sources changed')
             if not uploads:
                 raise RuntimeError('No uploaded files found for this course.')
             stage('Gemini is breaking your notes into clips')

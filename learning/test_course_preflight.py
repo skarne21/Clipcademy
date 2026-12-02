@@ -22,6 +22,29 @@ class StoreStub:
 
 
 class PreflightBudget(unittest.TestCase):
+    def test_refresh_worker_uses_the_preflight_call_budget_for_ten_topics(self):
+        from unittest.mock import patch
+        pipeline = course_worker.RealPipeline(env={'GEMINI_API_KEY': 'fake-key'})
+        pipeline.metadata = {'approved_breakdown': {}, 'provider_calls_max': 302}
+        with patch('gemini.Gemini') as gemini:
+            pipeline.client()
+        self.assertEqual(gemini.call_args.kwargs['max_calls'], 302)
+
+    def test_outline_estimate_uses_preflight_cost_model_without_provider_credentials(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / 'notes.txt'
+            source.write_text('A short passage.', encoding='utf-8')
+            settings = {'CLIPCADEMY_TTS_USD_PER_1000_CHARS': '0.02',
+                        'CLIPCADEMY_GEMINI_INPUT_USD_PER_MILLION': '0.05',
+                        'CLIPCADEMY_GEMINI_OUTPUT_USD_PER_MILLION': '0.10'}
+            pipeline = course_worker.RealPipeline(env=settings)
+            estimate = pipeline.estimate_outline([source], 2)
+            configured = course_worker.RealPipeline(env={**settings, 'GEMINI_API_KEY': 'fake-key',
+                                                           'ELEVENLABS_API_KEY': 'fake-voice-key'})
+            metadata = configured.preflight({'course_id': 'pilot', 'topic_cap': 2}, [source], source.parent, StoreStub())
+            self.assertEqual(estimate['approx_usd'], metadata['estimated_cost_usd'])
+            self.assertEqual(estimate['max_clips'], 18)
+
     def _preflight(self, store):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / 'courses'

@@ -42,6 +42,25 @@ def _load_render():
 
 base = _load_render()
 
+INFINITY_VOICES = {
+    'nerd': 'g7LVvkPWALzPxOQbF6OE',
+    'strict_teacher': 'fnYMz3F5gMEDGMWcH1ex',
+    'chill_brother': '7QN34D2r3hCNwbOYIeK0',
+    'jock': 'l7kNoIfnJKPg7779LI2t',
+    'caring_uncle': 'FrS6cKLB1wg4WYgPa9GW',
+    'commentator': 'BFd5oBc2DDna33pSi4Gf',
+    'storyteller': 'QtY3JBOUKEB5xzrRfOKc',
+    'trailer': '8dEUmyPMdDdK91vboYih',
+    'detective': 'AaOhDHYJ1XLZk74lXhdE',
+}
+
+
+def voice_settings(script):
+    character = script.get('character')
+    if character is None:
+        return dict(base.TEMPLATE['tts'])
+    return {**base.TEMPLATE['tts'], 'voice_id': INFINITY_VOICES[character]}
+
 
 def free_port():
     """A free local port for Remotion's bundle server (its default, 3000, is often taken by another dev server)."""
@@ -52,7 +71,8 @@ def free_port():
 
 def code_files():
     files = [VIDEO / n for n in ('render.py', 'beats.py', 'sfx.py', 'tts.py')]
-    files += [HERE / 'templates.py', HERE / 'render_course.py', HERE / 'course_tts.py']
+    files += [HERE / name for name in ('templates.py', 'render_course.py', 'course_tts.py',
+                                        'backgrounds.json', 'media_catalog.json')]
     files += sorted((REMOTION / 'src').rglob('*.ts*')) + sorted((REMOTION / 'course').rglob('*.ts*'))
     return files + [REMOTION / 'package.json']
 
@@ -84,7 +104,7 @@ def render(script, root=COURSES):
     scene = script['scenes'][0]
     if voice == 'elevenlabs':
         import course_tts
-        pcm, rate, words = course_tts.synthesize(scene['narration'], base.TEMPLATE['tts'])
+        pcm, rate, words = course_tts.synthesize(scene['narration'], voice_settings(script))
     else:
         pcm, rate, words = base.narrate(scene['narration'])
     fps = base.TEMPLATE['fps']
@@ -116,6 +136,9 @@ def render(script, root=COURSES):
             out.writeframes(mixed.tobytes())
         props = {'fps': fps, 'durationInFrames': frames, 'audio': f'job/course-{stem}/audio.wav',
                  'title': scene['title'], 'template': scene['template'], 'props': scene['props'],
+                 'background': script.get('background', 'meadow'),
+                 'visualStyle': script.get('visual_style', 'stick_figure'),
+                 'character': script.get('character'),
                  'sources': sources_line(script),
                  'events': p['events'],
                  'words': [{'text': w, 'start': round(s, 3), 'end': round(e, 3)} for w, s, e in words],
@@ -142,7 +165,8 @@ def render(script, root=COURSES):
               'source_refs': script['source_refs'], 'duration_seconds': round(duration, 3),
               'width': base.TEMPLATE['width'], 'height': base.TEMPLATE['height'], 'fps': fps, 'fingerprint': fp,
               'narration': base.narration_label(voice),
-              'visuals': f'Remotion 4.0.537, Clipcademy stick-figure course template "{scene["template"]}"',
+              'visual_style': script.get('visual_style', 'stick_figure'), 'character': script.get('character'),
+              'visuals': f'Remotion 4.0.537, ClipCademy template "{scene["template"]}"',
               'longest_still_seconds': round(still, 2), 'sha256': hashlib.sha256(destination.read_bytes()).hexdigest()}
     (output_dir / f'{stem}.json').write_text(json.dumps(record, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     return record

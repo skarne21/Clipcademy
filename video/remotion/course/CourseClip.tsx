@@ -11,6 +11,9 @@ import {flowScene} from './scenes/Flow';
 import {mythFactScene} from './scenes/MythFact';
 import {stepsScene} from './scenes/Steps';
 import {termScene} from './scenes/Term';
+import {Scenery} from './scenes/Scenery';
+import {CharacterAccessory, SpokenProp, WhiteboardStrokes} from './scenes/TeachingStyle';
+import catalog from '../../course/media_catalog.json';
 import {CourseProps, TemplateName} from './types';
 
 // Same frame as src/Clip.tsx (sky, ground, board, cards, step pills, guide, captions, sources), with a
@@ -68,10 +71,12 @@ const BoardFrame: React.FC<{t: number; scene: Scene; props: CourseProps}> = ({t,
     <g transform={`translate(${BOARD.x} ${BOARD.y})`}>
       <defs><clipPath id="board"><rect width={BOARD.w} height={BOARD.h} rx={28} /></clipPath></defs>
       <rect x={7} y={9} width={BOARD.w} height={BOARD.h} rx={28} fill={C.boardShadow} />
-      <rect width={BOARD.w} height={BOARD.h} rx={28} fill={C.board} />
+      <rect width={BOARD.w} height={BOARD.h} rx={28} fill={props.visualStyle === 'whiteboard' ? '#fff' : C.board} />
       <g clipPath="url(#board)">
         <g transform={`translate(${c[0]} ${c[1]}) scale(${s}) translate(${-f[0]} ${-f[1]})`}>
           {scene.content(t)}
+          {props.visualStyle === 'whiteboard' && <WhiteboardStrokes t={t} events={props.events}
+            targets={scene.targets(t)} />}
           <Pulses events={props.events} t={t} targets={scene.targets(t)} />
         </g>
       </g>
@@ -98,6 +103,7 @@ export const CourseClip: React.FC<CourseProps> = (props) => {
   let chunk = chunks[0] ?? [];
   for (const c of chunks) if (c[0].start <= t) chunk = c;
   const titleSize = props.title.length > 30 ? 46 : 54;
+  const character = props.character && catalog.characters[props.character as keyof typeof catalog.characters];
   const outline = (px: number, color: string) => ({WebkitTextStroke: `${px}px ${color}`, paintOrder: 'stroke fill' as const});
   return (
     <AbsoluteFill style={{backgroundColor: C.sky, fontFamily: FONT}}>
@@ -105,6 +111,7 @@ export const CourseClip: React.FC<CourseProps> = (props) => {
       <svg width={720} height={1280} viewBox="0 0 720 1280" style={{position: 'absolute'}}>
         <Cloud x={((560 + t * 9) % 860) - 70} y={62} s={0.75} />
         <Cloud x={((300 + t * 6) % 860) - 70} y={640} s={0.6} />
+        <Scenery background={props.background} />
         <rect x={0} y={790} width={720} height={490} fill={C.ground} />
         <line x1={0} y1={790} x2={720} y2={790} stroke={C.ink} strokeWidth={6} />
         {[60, 250, 430, 560].map((x, i) => (
@@ -114,6 +121,8 @@ export const CourseClip: React.FC<CourseProps> = (props) => {
         <Cards t={t} cards={cards} />
         <StepPills t={t} steps={steps} />
         <Guide t={t} events={guideEvents(props.events, duration)} energy={energy} targetAt={targetAt} />
+        {character && props.character && <CharacterAccessory id={props.character} color={character.color} t={t} />}
+        {props.visualStyle === 'props' && <SpokenProp t={t} events={props.events} />}
       </svg>
       <div style={{position: 'absolute', left: 24, top: SAFE.top + 12, width: 720 - SAFE.right - 40, fontSize: titleSize,
         lineHeight: 1.08, fontWeight: 700, color: C.ink, ...outline(10, '#FFFFFF')}}>
