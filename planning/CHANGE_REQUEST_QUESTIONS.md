@@ -60,11 +60,11 @@ Answer: all of it
 
 **2.2 Is there a design to follow (Figma, screenshots, a site you like)? Add links, or say "propose one."**
 
-Answer: Act as a Senior Frontend developer and take inspiratiom from \_\_\_
+Answer: Act as a Senior Frontend developer and take inspiratiom from the company Harvey's website and similar AI startups
 
 **2.3 A full rewrite means porting the browser tests in `web/e2e/`. Is that OK, and what's the deadline?**
 
-Answer:
+Answer: OK
 
 ---
 
@@ -148,7 +148,7 @@ Answer: I will send when verything else is finshed
 - [ ] Something is broken in Chrome right now (describe it)
 - [ ] Other:
 
-Answer:
+Answer: Like making it a full fledged website for chrome and web app
 
 ---
 
@@ -224,10 +224,10 @@ Answer: for each topic
 | Nerd                          |             |                      |       |
 | Jock                          |             |                      |       |
 | Strict teacher                |             |                      |       |
-| Teen gangster ("whatsup cuh") |             |                      |       |
+| Teen gangster  |             |                      |       |
 | Indian uncle                  |             |                      |       |
 
-ADD MORE BASED ON WHAT THINGS VIDOES IN THIS STYLE ARE DOING ONLINE
+Answer; ADD MORE BASED ON WHAT THINGS VIDOES IN THIS STYLE ARE DOING ONLINE
 
 **6d. Business-risk check on the last two characters.** Schools and UVA are the buyers, and an accent or slang built on an ethnic or racial stereotype is the kind of thing that gets an ed-tech tool pulled after one parent complaint. Pick one:
 
@@ -255,7 +255,7 @@ Answer: - [ ] Claude reviews the app now: walks through the teacher and student 
 - [ ] A feature where a teacher's edits reach students who already started the class
 - [ ] Other:
 
-Answer:
+Answer: A feature where a teacher's edits reach students who already started the class
 
 ---
 
