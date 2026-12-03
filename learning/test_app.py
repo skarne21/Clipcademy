@@ -290,6 +290,50 @@ def sample_exchanges():
     return out
 
 
+class Concurrency(unittest.TestCase):
+    """learning/server.py serves this app from a threading server, so requests arrive on several threads at once."""
+
+    def setUp(self):
+        folder = tempfile.mkdtemp(prefix="clipcademy-concurrency-")
+        self.db = os.path.join(folder, "study.db")
+        self.app = new_app(self.db)
+
+    def run_together(self, requests):
+        import threading
+        results, start = [None] * len(requests), threading.Barrier(len(requests))
+
+        def run(i, path, body):
+            start.wait()
+            try:
+                results[i] = call(self.app, "POST", path, body)[0]
+            except Exception as e:  # a crash here is the bug: the server would answer 500
+                results[i] = f"{type(e).__name__}: {e}"
+
+        threads = [threading.Thread(target=run, args=(i, *r)) for i, r in enumerate(requests)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        return results
+
+    def test_a_resent_attempt_arriving_at_the_same_time_is_graded_once(self):
+        for n in range(30):
+            body = attempt("rep-q1", "A", {}, f"same-{n}")
+            self.assertEqual(self.run_together([("/attempts", body)] * 4), [200] * 4)
+
+    def test_simultaneous_students_are_all_saved(self):
+        requests = []
+        for n in range(60):
+            requests.append(("/attempts", attempt("rep-q1", "A", {}, f"student-{n}")))
+            requests.append(("/events", event(event_id=f"ev-{n}", session_id=f"s{n}")))
+        results = self.run_together(requests)
+        self.assertEqual([r for r in results if r not in (200, 201)], [])
+        db = sqlite3.connect(self.db)
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM attempts").fetchone()[0], 60)
+        self.assertEqual(db.execute("SELECT COUNT(*) FROM events").fetchone()[0], 60)
+
+
 class Samples(unittest.TestCase):
     def test_committed_samples_match_app(self):
         for name, exchange in sample_exchanges().items():
