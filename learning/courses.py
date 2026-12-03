@@ -12,6 +12,7 @@ import re
 import secrets
 import sqlite3
 import threading
+import time
 from datetime import datetime, timezone
 from http import HTTPStatus
 from pathlib import Path
@@ -29,6 +30,9 @@ MEDIA_NAME = re.compile(r'^[a-z0-9_.-]+\.(mp4|vtt)$')
 # ponytail: clips/questions keep their old status, note and preview_key columns so existing course databases still
 # open; every new row is 'live'. Drop the columns with a migration if the schema ever needs another change.
 LIVE = 'live'
+# Wrong teacher passwords allowed per client address in a rolling window, before that address must wait (#143).
+GUESS_LIMIT = 10
+GUESS_WINDOW = 15 * 60
 
 
 def _media_module():
@@ -46,9 +50,16 @@ def now():
 
 
 class HttpError(Exception):
-    def __init__(self, status, field, message):
+    def __init__(self, status, field, message, headers=()):
         super().__init__(message)
-        self.status, self.field, self.message = status, field, message
+        self.status, self.field, self.message, self.headers = status, field, message, list(headers)
+
+
+def client_address(environ):
+    """The caller's address. Behind a hosting proxy (Railway, Render, Fly.io) that is the last X-Forwarded-For
+    entry, which the proxy appends; earlier entries come from the client and can be made up."""
+    forwarded = environ.get('HTTP_X_FORWARDED_FOR', '')
+    return forwarded.split(',')[-1].strip() if forwarded.strip() else environ.get('REMOTE_ADDR', '')
 
 
 def handles(path):
@@ -322,8 +333,9 @@ def biology_class():
     return {'title': 'Biology: DNA replication and repair', 'join_code': BIOLOGY_CODE, 'objectives': objectives}
 
 
-def make_courses_app(store, data_dir, teacher_token, worker=None):
+def make_courses_app(store, data_dir, teacher_token, worker=None, clock=time.monotonic):
     data_dir = Path(data_dir)
+    failures, failures_lock = {}, threading.Lock()  # client address -> times of recent wrong passwords
     courses_root = data_dir / 'courses'
     # ponytail: attempt results kept in memory only to answer a re-sent attempt the same way; lost on restart, which
     # just means a re-send after a restart is graded again. Persist them if that ever matters.
@@ -347,8 +359,22 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
     def require_teacher(environ):
         if not teacher_token:
             raise HttpError(401, 'Authorization', 'teacher pages are off: set CLIPCADEMY_TEACHER_TOKEN on the server')
+        address, t = client_address(environ), clock()
+        with failures_lock:
+            recent = [f for f in failures.pop(address, []) if t - f < GUESS_WINDOW]
+            if recent:
+                failures[address] = recent
+            if len(recent) >= GUESS_LIMIT:  # checked before the password, so a locked-out guesser learns nothing
+                wait = int(GUESS_WINDOW - (t - recent[0])) + 1
+                raise HttpError(429, 'Authorization', f'too many wrong passwords; try again in {wait // 60 + 1} minutes',
+                                [('Retry-After', str(wait))])
         given = environ.get('HTTP_AUTHORIZATION', '')
         if not hmac.compare_digest(given.encode(), f'Bearer {teacher_token}'.encode()):
+            with failures_lock:
+                failures.setdefault(address, []).append(t)
+                if len(failures) > 10_000:  # forget addresses with no recent failures
+                    for a in [a for a, times in failures.items() if t - times[-1] >= GUESS_WINDOW]:
+                        del failures[a]
             raise HttpError(401, 'Authorization', 'wrong or missing teacher password')
 
     def course_or_404(course_id):
@@ -497,14 +523,15 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
                 start_response('404 Not Found', [('Content-Type', 'text/plain')])
                 return [b'not found']
             return serve_media(environ, start_response, path)
+        extra = []
         try:
             status, body = route(method, path, environ)
         except HttpError as e:
-            status, body = e.status, {'error': {'field': e.field, 'message': e.message}}
+            status, body, extra = e.status, {'error': {'field': e.field, 'message': e.message}}, e.headers
         payload = json.dumps(body, ensure_ascii=False).encode()
         start_response(f'{status} {HTTPStatus(status).phrase}',
                        [('Content-Type', 'application/json; charset=utf-8'), ('Content-Length', str(len(payload))),
-                        ('Cache-Control', 'no-store')])
+                        ('Cache-Control', 'no-store'), *extra])
         return [payload]
 
     return application

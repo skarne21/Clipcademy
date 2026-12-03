@@ -117,5 +117,8 @@ if __name__ == '__main__':
                           os.environ.get('CLIPCADEMY_TEACHER_TOKEN'))
     if not os.environ.get('CLIPCADEMY_TEACHER_TOKEN'):
         print('Note: CLIPCADEMY_TEACHER_TOKEN is not set, so teach.html is locked.', flush=True)
+    elif len(os.environ['CLIPCADEMY_TEACHER_TOKEN']) < 16:
+        print('Warning: CLIPCADEMY_TEACHER_TOKEN is shorter than 16 characters and easy to guess. '
+              'Use a long random one, e.g. from: openssl rand -hex 16', flush=True)
     print(f'ClipCademy on http://localhost:{port}  (teachers: /teach.html, students: /class.html)', flush=True)
     make_server(host, port, app, server_class=ThreadingServer).serve_forever()
