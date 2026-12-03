@@ -253,6 +253,40 @@ class Jobs(Platform):
         self.assertFalse(before & {c['clip_id'] for c in view['clips']})
         self.assertEqual(len(view['questions']), 1)
 
+    def regenerate(self, course):
+        call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
+        self.worker.run_next()
+        return self.view(course['course_id'])
+
+    def test_a_failed_regeneration_keeps_the_live_clips_and_questions(self):
+        course = self.generated()
+        before = self.view(course['course_id'])
+
+        def quota(script, courses_root):
+            raise RuntimeError('ElevenLabs quota exceeded')
+        self.pipeline.render = quota
+        view = self.regenerate(course)
+        self.assertEqual(view['job']['status'], 'failed')
+        self.assertIn('ElevenLabs quota exceeded', view['job']['message'])
+        self.assertEqual([c['clip_id'] for c in view['clips']], [c['clip_id'] for c in before['clips']])
+        self.assertEqual([q['question_id'] for q in view['questions']], [q['question_id'] for q in before['questions']])
+        status, _, live = call(self.app, 'GET', f"/courses/{course['join_code']}")
+        self.assertEqual(sum(len(o['clips']) for o in live['objectives']), len(before['clips']))
+
+    def test_the_class_keeps_its_clips_while_new_ones_render(self):
+        course = self.generated()
+        before = [c['clip_id'] for c in self.view(course['course_id'])['clips']]
+        seen, render = [], self.pipeline.render
+
+        def render_and_look(script, courses_root):
+            seen.append([c['clip_id'] for c in self.view(course['course_id'])['clips']])
+            return render(script, courses_root)
+        self.pipeline.render = render_and_look
+        view = self.regenerate(course)
+        self.assertEqual(view['job']['status'], 'done')
+        self.assertEqual(seen, [before] * len(seen))
+        self.assertEqual(len(view['clips']), len(before))
+
     def test_real_pipeline_without_a_key_fails_with_the_key_name(self):
         import course_worker
         course = self.new_course()
