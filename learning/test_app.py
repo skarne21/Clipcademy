@@ -112,6 +112,21 @@ class Attempts(unittest.TestCase):
         self.assertEqual(set(body["error"]), {"field", "message"})
         self.assertEqual(call(new_app(), "POST", "/attempts", b"{not json")[2]["error"]["field"], "body")
 
+    def test_fields_of_the_wrong_type_are_400_not_a_crash(self):
+        # A list or object where an ID belongs used to raise TypeError (unhashable) inside grading: a 500.
+        cases = {
+            "objective_id": {"objective_id": ["x"]},
+            "question_id": {"question_id": ["rep-q1"]},
+            "selected_choice_id": {"selected_choice_id": ["A"]},
+            "remediation_state.expected_question_id": {"remediation_state": {"expected_question_id": ["rep-q1"]}},
+            "remediation_state.satisfied_question_ids": {"remediation_state": {"satisfied_question_ids": [{}]}},
+            "remediation_state.asked_retry_ids": {"remediation_state": {"asked_retry_ids": [["rep-r1"]]}},
+        }
+        for n, (field, patch) in enumerate(cases.items()):
+            with self.subTest(field):
+                status, _, body = call(new_app(), "POST", "/attempts", {**attempt("rep-q1", "A", {}, f"bad-{n}"), **patch})
+                self.assertEqual((status, body["error"]["field"]), (400, field))
+
     def test_oversized_body_is_413(self):
         self.assertEqual(call(new_app(), "POST", "/attempts", b"x" * 70_000)[0], 413)
 
