@@ -7,6 +7,7 @@ import io
 import json
 import os
 import sqlite3
+import threading
 from datetime import datetime, timezone
 from http import HTTPStatus
 
@@ -102,8 +103,11 @@ def _is_video_path(path):
 
 
 def make_app(db_path, allowed_origins, build_ids, admin_token, video_app=None):
-    # ponytail: one shared connection, fine for wsgiref and PythonAnywhere's single free worker; open one per request if workers > 1
+    # One shared connection, used by one request at a time: learning/server.py runs this app on a threading server,
+    # and a sqlite3 connection used from two threads at once fails (or loses rows). The lock also makes grading's
+    # check-then-save of an attempt_id atomic, so a re-sent attempt is answered from the first one.
     db = sqlite3.connect(db_path, check_same_thread=False)
+    lock = threading.Lock()
     db.executescript("""
         CREATE TABLE IF NOT EXISTS attempts (attempt_id TEXT PRIMARY KEY, request TEXT NOT NULL, result TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS events (event_id TEXT PRIMARY KEY, participant_id TEXT, session_id TEXT,
@@ -179,7 +183,8 @@ def make_app(db_path, allowed_origins, build_ids, admin_token, video_app=None):
             raise HttpError(404, "path", f"no endpoint at {path}")
         if method != allowed:
             raise HttpError(405, "method", f"{path} accepts {allowed}")
-        return handler()
+        with lock:
+            return handler()
 
     def application(environ, start_response):
         method, path = environ["REQUEST_METHOD"], environ.get("PATH_INFO", "/")
