@@ -57,6 +57,12 @@ def _read_state(raw, packet):
              "remediation_count": raw.get("remediation_count", 0),
              "satisfied_question_ids": raw.get("satisfied_question_ids", []),
              "asked_retry_ids": raw.get("asked_retry_ids", [])}
+    # Types first: the checks below put these values in sets, which raises TypeError for lists and objects.
+    if not (state["expected_question_id"] is None or isinstance(state["expected_question_id"], str)):
+        _bad(f"{STATE_FIELD}.expected_question_id", "must be a question ID or null")
+    for name in ("satisfied_question_ids", "asked_retry_ids"):
+        if not (isinstance(state[name], list) and all(isinstance(q, str) for q in state[name])):
+            _bad(f"{STATE_FIELD}.{name}", "must be a list of question IDs")
     checks = [
         ("objective_status", state["objective_status"] in STATUSES, f"must be one of {', '.join(STATUSES)}"),
         ("expected_question_id", state["expected_question_id"] is None or state["expected_question_id"] in set(required) | retries,
@@ -92,6 +98,9 @@ def grade(req, attempts, packets=None, key=None, questions=None):
             _bad("attempt_id", "already used for a different submission", 409)
         return copy.deepcopy(seen_result)
 
+    for field in ("objective_id", "question_id", "selected_choice_id"):
+        if not isinstance(req.get(field), str):
+            _bad(field, "must be a string")
     packet = packets.get(req.get("objective_id"))
     if packet is None:
         _bad("objective_id", "unknown objective")
