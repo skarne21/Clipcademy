@@ -159,25 +159,28 @@ class CourseStore:
                ('The server restarted during this job. Press Generate again.', now()))
 
     # clips and questions
-    def replace_all(self, course_id):
-        self.x('DELETE FROM clips WHERE course_id = ?', (course_id,))
-        self.x('DELETE FROM questions WHERE course_id = ?', (course_id,))
-
-    def add_clip(self, course_id, script, record, label):
-        clip_id = secrets.token_hex(8)
-        self.x('INSERT INTO clips (clip_id, course_id, topic_id, objective_id, objective_label, variant_id, script, '
-               'record, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-               (clip_id, course_id, script['topic_id'], script['objective_id'], label, script['variant_id'],
-                json.dumps(script, ensure_ascii=False), json.dumps(record, ensure_ascii=False), LIVE, now()))
-        return clip_id
-
-    def add_question(self, course_id, q):
-        qid = q['question_id']
-        if self.q('SELECT 1 FROM questions WHERE question_id = ?', (qid,)):
-            qid = f'{qid}-{secrets.token_hex(3)}'
-        self.x('INSERT INTO questions (question_id, course_id, objective_id, objective_label, data, status, created_at) '
-               'VALUES (?, ?, ?, ?, ?, ?, ?)', (qid, course_id, q['objective_id'], q.get('objective_label', ''),
-                                                json.dumps({**q, 'question_id': qid}, ensure_ascii=False), LIVE, now()))
+    def replace_content(self, course_id, questions, clips):
+        """Swap a course's clips and questions for new ones in one transaction, so the class never sees an empty or
+        half-made course. clips is a list of (script, record, objective_label)."""
+        with self.lock, self.db:
+            self.db.execute('DELETE FROM clips WHERE course_id = ?', (course_id,))
+            self.db.execute('DELETE FROM questions WHERE course_id = ?', (course_id,))
+            for q in questions:
+                qid = q['question_id']
+                if self.db.execute('SELECT 1 FROM questions WHERE question_id = ?', (qid,)).fetchone():
+                    qid = f'{qid}-{secrets.token_hex(3)}'
+                self.db.execute(
+                    'INSERT INTO questions (question_id, course_id, objective_id, objective_label, data, status, '
+                    'created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+                    (qid, course_id, q['objective_id'], q.get('objective_label', ''),
+                     json.dumps({**q, 'question_id': qid}, ensure_ascii=False), LIVE, now()))
+            for script, record, label in clips:
+                self.db.execute(
+                    'INSERT INTO clips (clip_id, course_id, topic_id, objective_id, objective_label, variant_id, '
+                    'script, record, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                    (secrets.token_hex(8), course_id, script['topic_id'], script['objective_id'], label,
+                     script['variant_id'], json.dumps(script, ensure_ascii=False),
+                     json.dumps(record, ensure_ascii=False), LIVE, now()))
 
     def clips(self, course_id):
         return self.q('SELECT * FROM clips WHERE course_id = ? ORDER BY created_at, rowid', (course_id,))
