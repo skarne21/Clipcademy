@@ -101,11 +101,20 @@ function player(clip, eyebrow, nextLabel, next) {
     h('track', { kind: 'captions', src: clip.captions_url, srclang: 'en', label: 'English' }))
   const nextButton = h('button', { type: 'button', class: 'primary', onclick: next }, nextLabel)
   video.addEventListener('ended', () => nextButton.focus())
+  // A clip that can't load (network drop, deleted file) says so, like the biology app, instead of a black box.
+  const failed = h('div', { class: 'clip-failed', role: 'alert', hidden: true },
+    h('p', {}, "The clip couldn't load."),
+    h('button', { type: 'button', class: 'secondary', onclick: () => {
+      failed.hidden = true
+      video.load()
+      video.play().catch(() => {}) // autoplay may need a tap; the controls are there
+    } }, 'Retry'))
+  video.addEventListener('error', () => { failed.hidden = false })
   mount(app,
     back(),
     h('p', { class: 'eyebrow' }, eyebrow),
     h('h1', { class: 'prompt' }, clip.title),
-    h('div', { class: 'clip-frame' }, video),
+    h('div', { class: 'clip-frame' }, video, failed),
     h('details', { class: 'transcript' }, h('summary', {}, 'Transcript'), h('p', {}, clip.transcript)),
     h('div', { class: 'bar' }, nextButton))
 }
