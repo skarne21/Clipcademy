@@ -4,6 +4,7 @@
 import '../style.css'
 import './platform.css'
 import { api, h, mount, remember } from './dom.js'
+import { uuid } from '../uuid.js'
 
 const app = document.getElementById('app')
 const KEY = 'clipcademy-class-code'
@@ -139,7 +140,7 @@ function questionScreen(oi) {
     },
   }, h('span', { class: 'letter' }, c.choice_id), h('span', {}, c.text)))
   // One attempt ID per submission, so a re-sent request (flaky network) is graded once.
-  const attemptId = crypto.randomUUID()
+  const attemptId = uuid()
   submit.addEventListener('click', async () => {
     submit.disabled = true
     choices.forEach((b) => (b.disabled = true))
