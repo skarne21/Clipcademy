@@ -343,6 +343,41 @@ class Delete(Platform):
         self.assertEqual(call(self.app, 'POST', f'/teacher/clips/{clip}/review', {'decision': 'approve'}, AUTH)[0], 404)
 
 
+class MediaCleanup(Platform):
+    """Old clip files are removed once no live clip uses them, so the data disk doesn't fill up."""
+
+    def media(self, course):
+        return sorted(p.name for p in (self.data / 'courses' / course['course_id'] / 'media').iterdir())
+
+    def test_regenerating_removes_the_previous_runs_files(self):
+        course = self.generated()
+        self.assertTrue(any('.run1.' in n for n in self.media(course)))
+        call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
+        self.worker.run_next()
+        names = self.media(course)
+        self.assertFalse([n for n in names if '.run1.' in n], names)
+        self.assertEqual(len([n for n in names if n.endswith('.mp4')]), 2)
+
+    def test_deleting_a_clip_removes_its_files(self):
+        course = self.generated()
+        clip = self.view(course['course_id'])['clips'][0]
+        video = clip['video_url'].rsplit('/', 1)[1]
+        stem = video[:-len('.mp4')]
+        call(self.app, 'DELETE', f"/teacher/clips/{clip['clip_id']}", headers=AUTH)
+        self.assertFalse([n for n in self.media(course) if n.startswith(stem + '.')])
+        self.assertEqual(len([n for n in self.media(course) if n.endswith('.mp4')]), 1)
+
+    def test_deleting_during_a_job_keeps_files_the_job_is_making(self):
+        course = self.generated()
+        media = self.data / 'courses' / course['course_id'] / 'media'
+        (media / 'supply_and_demand.intro_9.inprogress.mp4').write_bytes(b'new render')
+        self.store.x("INSERT INTO jobs (job_id, course_id, status, created_at) VALUES ('j2', ?, 'running', 'now')",
+                     (course['course_id'],))
+        clip = self.view(course['course_id'])['clips'][0]
+        call(self.app, 'DELETE', f"/teacher/clips/{clip['clip_id']}", headers=AUTH)
+        self.assertIn('supply_and_demand.intro_9.inprogress.mp4', self.media(course))
+
+
 class Students(Platform):
     def test_unknown_code(self):
         self.assertEqual(call(self.app, 'GET', '/courses/ZZZZZZ')[0], 404)
