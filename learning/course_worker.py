@@ -15,7 +15,7 @@ HERE = Path(__file__).resolve().parent
 COURSE_CODE = HERE.parent / 'video' / 'course'
 sys.path.insert(0, str(COURSE_CODE))
 
-from courses import now  # noqa: E402
+from courses import now, prune_media  # noqa: E402
 
 
 class RealPipeline:
@@ -135,6 +135,7 @@ class Worker:
                 self.store.replace_content(
                     cid, [{**q, 'objective_label': q.get('objective_label') or labels.get(q['objective_id'], '')}
                           for q in qs.get('questions', [])], rendered)
+                prune_media(self.store, self.root, cid)  # the previous run's files are no longer used
                 self.store.update_job(jid, status='done', stage='Live for your class', report=summary, finished_at=now(),
                                       message=f'{made} clips and {summary["questions"]} questions are live for your class.')
         except Exception as err:
