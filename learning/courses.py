@@ -189,9 +189,17 @@ class CourseStore:
         return self.q('SELECT * FROM questions WHERE course_id = ? ORDER BY created_at, rowid', (course_id,))
 
     def delete(self, kind, item_id):
+        """Delete one clip or question; returns its course_id."""
         table, key = ('clips', 'clip_id') if kind == 'clips' else ('questions', 'question_id')
-        if not self.x(f'DELETE FROM {table} WHERE {key} = ?', (item_id,)).rowcount:
-            raise HttpError(404, key, 'no such item')
+        with self.lock:
+            rows = self.q(f'SELECT course_id FROM {table} WHERE {key} = ?', (item_id,))
+            if not rows:
+                raise HttpError(404, key, 'no such item')
+            self.x(f'DELETE FROM {table} WHERE {key} = ?', (item_id,))
+            return rows[0]['course_id']
+
+    def busy(self, course_id):
+        return bool(self.q("SELECT 1 FROM jobs WHERE course_id = ? AND status IN ('queued', 'running')", (course_id,)))
 
     def clip_file(self, course_id, name):
         for c in self.clips(course_id):
@@ -199,6 +207,24 @@ class CourseStore:
             if name in (record.get('video_file'), record.get('captions_file')):
                 return True
         return False
+
+
+MEDIA_SUFFIXES = {'.mp4', '.vtt', '.txt', '.json'}  # what video/course/render_course.py writes per clip
+
+
+def prune_media(store, courses_root, course_id):
+    """Delete rendered files in the course's media folder that no live clip uses. Call it only when no job is
+    rendering for the course (or from that job once its clips are live), so half-made renders are never removed."""
+    folder = Path(courses_root) / course_id / 'media'
+    if not folder.is_dir():
+        return []
+    used = {Path(json.loads(c['record'])['video_file']).stem for c in store.clips(course_id)}
+    removed = []
+    for path in folder.iterdir():
+        if path.is_file() and not path.name.startswith('.') and path.suffix in MEDIA_SUFFIXES and path.stem not in used:
+            path.unlink(missing_ok=True)
+            removed.append(path.name)
+    return removed
 
 
 def clip_view(row, teacher=True):
@@ -484,7 +510,9 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
             if len(rest) == 3 and rest[0] == 'courses' and rest[2] == 'generate' and method == 'POST':
                 return generate(rest[1])
             if len(rest) == 2 and rest[0] in ('clips', 'questions') and method == 'DELETE':
-                store.delete(rest[0], rest[1])
+                course_id = store.delete(rest[0], rest[1])
+                if rest[0] == 'clips' and not store.busy(course_id):  # a running job prunes when it finishes
+                    prune_media(store, courses_root, course_id)
                 return 200, {'deleted': rest[1]}
         elif parts[:1] == ['courses']:
             if len(parts) == 2 and method == 'GET':
