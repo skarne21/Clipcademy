@@ -1,0 +1,9 @@
+{
+  "_comment": "Applied by the fake provider when a case sets provider_script.content_revision = 2: the teacher's regenerated draft rewords q2 so pinned-session tests can tell versions apart.",
+  "question_prompts": {
+    "synth_direction/q2": "Okazaki fragments appear on only one strand. What explains this?"
+  },
+  "teaching_goals": {
+    "synth_direction/intro_1": "DNA grows at its 3' end only, never the 5' end."
+  }
+}

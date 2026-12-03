@@ -1,0 +1,56 @@
+{
+  "_comment": "The provider's 'ok' reply to the breakdown/outline call for Lecture 20. Excerpts are verbatim from lec20_dna_replication.md.",
+  "course_id": "bio201",
+  "title": "BIO 201 Molecular Biology",
+  "objectives": [
+    {
+      "topic_id": "dna_replication",
+      "objective_id": "synth_direction",
+      "label": "Synthesis direction and antiparallel strands",
+      "concept_tag": "process",
+      "source_excerpts": [
+        {"ref": "bio201-lec20-p1", "text": "DNA polymerase can only add nucleotides to the 3' end of an existing strand, so new DNA is always synthesized in the 5' to 3' direction."},
+        {"ref": "bio201-lec20-p1b", "text": "The two strands of the double helix are antiparallel: one runs 5' to 3' and its partner runs 3' to 5'."},
+        {"ref": "bio201-lec20-p2", "text": "Because the strands are antiparallel, the leading strand is made continuously toward the replication fork, while the lagging strand is made away from the fork in short Okazaki fragments."}
+      ],
+      "clips": [
+        {"variant_id": "intro_1", "kind": "intro", "teaching_goal": "Polymerase adds new pieces only to the 3' end.", "source_refs": ["bio201-lec20-p1"]},
+        {"variant_id": "intro_2", "kind": "last_intro", "teaching_goal": "One strand grows smoothly, the other in short pieces.", "source_refs": ["bio201-lec20-p2"]}
+      ],
+      "misconceptions": [
+        {"misconception_id": "wrong_end", "label": "Thinks new nucleotides are added to the 5' end",
+         "followup_goal": "New nucleotides always join the 3' end.",
+         "followup_2_goal": "The strand only grows at its 3' tail, like adding train cars at the back.",
+         "source_refs": ["bio201-lec20-p1"]},
+        {"misconception_id": "both_contin", "label": "Thinks both strands are made in one continuous piece",
+         "followup_goal": "The lagging strand is built in short Okazaki fragments.",
+         "followup_2_goal": "One strand runs the wrong way, so it is copied in short bursts.",
+         "source_refs": ["bio201-lec20-p2", "bio201-lec20-p1b"]}
+      ]
+    },
+    {
+      "topic_id": "dna_replication",
+      "objective_id": "primer_start",
+      "label": "Primers start every new strand",
+      "concept_tag": "contrast",
+      "source_excerpts": [
+        {"ref": "bio201-lec20-p2b", "text": "DNA polymerase cannot start a new strand from scratch. Primase first lays down a short RNA primer, and DNA polymerase extends the primer's 3' end."},
+        {"ref": "bio201-lec20-p3", "text": "DNA ligase seals the nick in the sugar-phosphate backbone between adjacent fragments; it does not add new nucleotides."}
+      ],
+      "clips": [
+        {"variant_id": "intro_1", "kind": "intro", "teaching_goal": "Polymerase needs a primer before it can start.", "source_refs": ["bio201-lec20-p2b"]},
+        {"variant_id": "intro_2", "kind": "last_intro", "teaching_goal": "Ligase joins fragments but adds no nucleotides.", "source_refs": ["bio201-lec20-p3"]}
+      ],
+      "misconceptions": [
+        {"misconception_id": "no_primer", "label": "Thinks DNA polymerase can start a strand on its own",
+         "followup_goal": "Primase must lay down an RNA primer first.",
+         "followup_2_goal": "Polymerase can only extend a strand, so primase gives it a starting handle.",
+         "source_refs": ["bio201-lec20-p2b"]},
+        {"misconception_id": "ligase_adds", "label": "Thinks ligase fills gaps by adding nucleotides",
+         "followup_goal": "Ligase seals the backbone and adds no nucleotides.",
+         "followup_2_goal": "Ligase is glue for the backbone, not a builder of new bases.",
+         "source_refs": ["bio201-lec20-p3"]}
+      ]
+    }
+  ]
+}
