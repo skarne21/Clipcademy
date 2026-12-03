@@ -9,7 +9,7 @@ const browser=await puppeteer.launch({executablePath:chrome,args:['--autoplay-po
 try {
  const page=await browser.newPage()
  await page.setViewport({width:390,height:844,isMobile:true,hasTouch:true})
- await page.goto(process.env.APP??'http://127.0.0.1:5173/')
+ await page.goto(process.env.APP??'http://localhost:5173/')
  const result=await page.evaluate(async()=>{
   async function api(path,body){const r=await fetch(path,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:undefined);if(!r.ok)throw Error(await r.text());return r.json()}
   const topics=await api('/topics');const o=topics.topics.find(t=>t.topic_id==='dna_replication').objectives[0]

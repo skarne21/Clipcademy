@@ -53,7 +53,7 @@ try {
         const overflows = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
         assert.equal(overflows, false, 'lesson fits the viewport')
       }
-      await page.goto(process.env.APP ?? 'http://127.0.0.1:5173/')
+      await page.goto(process.env.APP ?? 'http://localhost:5173/')
       await page.waitForSelector('#code')
       await page.type('#code', 'REVIEW')
       await click('Continue')
