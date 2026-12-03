@@ -1,5 +1,11 @@
 # Final refresh API contract (Member B → Member A handoff)
 
+> **Superseded (2 December 2026).** Member A's backend (`learning/courses.py`, `learning/accounts.py`) uses different
+> paths and shapes, and the React app now talks to it directly. `web/src/app/api/client.js` adapts its responses for the
+> screens, and `web/src/app/api/mock.js` speaks its wire format. The live reference is
+> [`FINAL_REFRESH_API_HANDOFF.md`](FINAL_REFRESH_API_HANDOFF.md), including its "React app wiring and gaps" section. This file is
+> kept only as a record of the first draft.
+
 **Status:** draft from Member B, written while building the React screens in [FINAL_REFRESH_WORK_SPLIT.md](FINAL_REFRESH_WORK_SPLIT.md) (B1 to B8). Member A owns the real endpoints (A1 to A6). Change anything here that doesn't fit the backend, then update `web/src/app/api/mock.js` to match. The React app's tests run against that mock, so the mock is the executable version of this document.
 
 Every screen calls these routes through `web/src/app/api/client.js`. Running `VITE_API_MODE=mock npm run dev` answers them from the in-browser mock. Without that setting, the client calls the real server on the same origin.

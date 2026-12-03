@@ -33,12 +33,14 @@ describe('feedback (US-80)', () => {
 describe('admin (US-79, US-80)', () => {
   it('lists feedback as plain text with rating filter, and the waitlist', async () => {
     const { server, teacher } = seededServer()
-    server.state.users.find((u) => u.user_id === teacher.user_id).is_admin = true
     server.state.feedback.push(
       { feedback_id: 'f1', rating: 2, text: '<b>bold?</b>', email: null, page: '/teacher', created_at: '2026-12-01T10:00:00Z' },
       { feedback_id: 'f2', rating: 5, text: 'Love it', email: 'a@virginia.edu', page: null, created_at: '2026-12-01T11:00:00Z' })
     server.state.waitlist.push({ email: 'w@virginia.edu', role: 'teacher', school: 'Engineering', created_at: '2026-12-01T12:00:00Z' })
     const { user } = setup({ path: '/admin', server, signIn: teacher.user_id })
+    // Admin lists use the server's admin token (CLIPCADEMY_ADMIN_TOKEN), not an account flag.
+    await user.type(await screen.findByLabelText('Admin token'), 'admin-token')
+    await user.click(screen.getByRole('button', { name: 'Open admin' }))
     const feedback = await screen.findByRole('table', { name: 'Feedback' })
     expect(within(feedback).getByText('<b>bold?</b>')).toBeInTheDocument()
     expect(feedback.querySelector('b')).toBeNull()
@@ -49,10 +51,14 @@ describe('admin (US-79, US-80)', () => {
     expect(within(waitlist).getByText('w@virginia.edu')).toBeInTheDocument()
   })
 
-  it('keeps non-admins out', async () => {
+  it('keeps out anyone without the admin token', async () => {
     const { server, teacher } = seededServer()
-    setup({ path: '/admin', server, signIn: teacher.user_id })
-    expect(await screen.findByText('Admins only.')).toBeInTheDocument()
+    const { user } = setup({ path: '/admin', server, signIn: teacher.user_id })
+    await user.type(await screen.findByLabelText('Admin token'), 'guess')
+    await user.click(screen.getByRole('button', { name: 'Open admin' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Admins only. That admin token wasn’t accepted.')
+    expect(screen.queryByRole('table', { name: 'Feedback' })).not.toBeInTheDocument()
+    expect(localStorage.getItem('clipcademy-admin-token')).toBeNull()
   })
 })
 

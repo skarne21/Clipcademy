@@ -3,7 +3,7 @@ import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom'
 import { homeFor, useAuth } from '../auth.jsx'
 
 export function Layout() {
-  const { user, signOut } = useAuth()
+  const { api, user, signOut } = useAuth()
   const navigate = useNavigate()
   const out = () => signOut(() => navigate('/'))
   return (
@@ -17,7 +17,7 @@ export function Layout() {
               <>
                 <NavLink to={homeFor(user)} end>Classes</NavLink>
                 <NavLink to={`/tour/${user.role}`}>Help</NavLink>
-                {user.is_admin && <NavLink to="/admin">Admin</NavLink>}
+                {api.hasAdminToken?.() && <NavLink to="/admin">Admin</NavLink>}
                 <NavLink to="/account">Account</NavLink>
                 <button type="button" className="linklike" onClick={out}>Sign out</button>
               </>

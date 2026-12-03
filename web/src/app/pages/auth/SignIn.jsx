@@ -1,7 +1,7 @@
 // US-63/64: email and password, then an emailed 6-digit code when this device is new to the account.
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { deviceId, homeFor, useAuth } from '../../auth.jsx'
+import { homeFor, useAuth } from '../../auth.jsx'
 import { Alert, Button, Field } from '../../components/ui.jsx'
 
 export function SignIn() {
@@ -26,7 +26,7 @@ export function SignIn() {
     setError(null)
     setBusy(true)
     try {
-      const result = await api.signIn({ email: email.trim().toLowerCase(), password, device_id: deviceId() })
+      const result = await api.signIn({ email: email.trim().toLowerCase(), password })
       if (result.status === 'code_required') setChallenge(result.challenge_id)
       else done(result)
     } catch (err) {
@@ -75,8 +75,9 @@ export function SignIn() {
     <div className="page-narrow">
       <h1>Sign in</h1>
       <p className="muted">Use your UVA email.</p>
-      <Alert action={error?.code === 'EMAIL_UNVERIFIED' && <Button size="sm" variant="secondary" onClick={resend}>Send the link again</Button>}>
+      <Alert action={error?.code === 'INVALID_CREDENTIALS' && <Button size="sm" variant="secondary" onClick={resend}>Send the link again</Button>}>
         {error?.message}
+        {error?.code === 'INVALID_CREDENTIALS' && <> Just signed up? Confirm your email first.</>}
       </Alert>
       <form className="stack" onSubmit={submit}>
         <Field label="UVA email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />

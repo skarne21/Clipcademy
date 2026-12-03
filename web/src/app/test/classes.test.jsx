@@ -46,7 +46,6 @@ describe('teacher classes (US-67)', () => {
     const { user } = setup({ path: `/teacher/classes/${cls.class_id}`, server, signIn: teacher.user_id })
     const roster = await screen.findByRole('region', { name: 'Students' })
     expect(within(roster).getByText('Sam Lee')).toBeInTheDocument()
-    expect(within(roster).getByText('stu@virginia.edu')).toBeInTheDocument()
     await user.click(within(roster).getByRole('button', { name: 'Remove Sam Lee' }))
     await user.click(within(screen.getByRole('dialog', { name: 'Remove Sam Lee?' })).getByRole('button', { name: 'Remove' }))
     expect(await within(roster).findByText('No students yet. Share the code or link above.')).toBeInTheDocument()
@@ -75,7 +74,8 @@ describe('units (US-68)', () => {
     const items = () => within(units).getAllByRole('listitem').map((li) => li.querySelector('a')?.textContent)
     await within(units).findByRole('link', { name: 'Cell division' })
     expect(items()).toEqual(['DNA replication', 'Cell division'])
-    expect(within(units).getByText('Needs notes')).toBeInTheDocument()
+    // The class's unit list only says whether a unit is approved; the unit page has the full status.
+    expect(within(units).getByText('Not published')).toBeInTheDocument()
     expect(within(units).getByText('Published')).toBeInTheDocument()
 
     await user.click(within(units).getByRole('button', { name: 'Move Cell division up' }))
@@ -91,8 +91,9 @@ describe('units (US-68)', () => {
     expect(await within(units).findByRole('link', { name: 'Mitosis' })).toBeInTheDocument()
 
     await user.click(within(units).getByRole('button', { name: 'Archive DNA replication' }))
+    await user.click(within(screen.getByRole('dialog', { name: 'Archive DNA replication?' })).getByRole('button', { name: 'Archive' }))
     expect(await within(units).findByText('Archived')).toBeInTheDocument()
-    expect(within(units).getByRole('button', { name: 'Restore DNA replication' })).toBeInTheDocument()
+    expect(within(units).queryByRole('button', { name: 'Move DNA replication up' })).not.toBeInTheDocument()
   })
 
   it('opens a unit’s own page from the list', async () => {
@@ -147,7 +148,6 @@ describe('students (US-69)', () => {
     const { user } = setup({ path: '/student', server, signIn: student.user_id })
     await user.click(await screen.findByRole('link', { name: /BIOL 2100/ }))
     expect(await screen.findByRole('heading', { level: 1, name: 'BIOL 2100' })).toBeInTheDocument()
-    expect(screen.getByText('Dr. Rivera')).toBeInTheDocument()
     expect(screen.getByRole('progressbar', { name: 'DNA replication progress' })).toHaveAttribute('aria-valuenow', '1')
     expect(screen.getByText('1 of 2 topics')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Continue DNA replication' })).toHaveAttribute('href', `/student/units/${unit.unit_id}`)
@@ -156,8 +156,7 @@ describe('students (US-69)', () => {
   it('joins from a share link after signing in', async () => {
     const { server, cls } = seededServer()
     const other = server.addUser({ email: 'new@virginia.edu', display_name: 'New', role: 'student' })
-    localStorage.setItem('clipcademy-device', 'known')
-    server.state.devices.push(`${other.user_id}:known`)
+    server.trustDevice(other.user_id)
     const { user } = setup({ path: `/join/${cls.join_code}`, server })
     expect(await screen.findByText(/Sign in to join this class/)).toBeInTheDocument()
     await user.click(within(screen.getByRole('main')).getByRole('link', { name: 'Sign in' }))

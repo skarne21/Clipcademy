@@ -24,7 +24,7 @@ class SesMailTests(unittest.TestCase):
         self.assertEqual([call[0] for call in client.method_calls], ['starttls', 'login', 'send_message'])
         message = client.send_message.call_args.args[0]
         self.assertEqual(message['From'], 'accounts@example.edu')
-        self.assertIn('https://app.example.edu/verify#token=test-token', message.get_content())
+        self.assertIn('https://app.example.edu/app.html#/verify?token=test-token', message.get_content())
 
     def test_ses_requires_complete_configuration_and_secure_app_url(self):
         with self.assertRaises(ValueError):
@@ -49,8 +49,8 @@ class MailjetMailTests(unittest.TestCase):
         delivery = account_mail.from_environment(self.env)
         client = smtp.return_value.__enter__.return_value
         for purpose, token, expected in (
-            ('verify', 'a+b', 'https://app.example.edu/verify#token=a%2Bb'),
-            ('reset', 'a+b', 'https://app.example.edu/reset-password#token=a%2Bb'),
+            ('verify', 'a+b', 'https://app.example.edu/app.html#/verify?token=a%2Bb'),
+            ('reset', 'a+b', 'https://app.example.edu/app.html#/reset?token=a%2Bb'),
             ('signin', '123456', 'Your sign-in code is 123456.'),
         ):
             with self.subTest(purpose=purpose):

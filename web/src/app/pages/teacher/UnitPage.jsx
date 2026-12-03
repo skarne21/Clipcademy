@@ -106,6 +106,7 @@ function Settings({ unit, settings, catalog, outlineReady, reload }) {
         <div className="row">
           <Button loading={busy} onClick={propose}>{outlineReady ? 'Re-run outline' : 'Propose topics'}</Button>
         </div>
+        {busy && <Spinner label="Reading your notes and proposing topics…" />}
       </div>
     </Card>
   )
@@ -291,7 +292,7 @@ export function UnitPage() {
   const api = useApi()
   const view = useLoad(() => Promise.all([api.teacherUnit(unitId), api.catalog()]), [api, unitId])
   const { data, reload } = view
-  const busy = data && (data[0].unit.status === 'outlining' || data[0].unit.status === 'generating')
+  const busy = data && data[0].unit.status === 'generating'
   useEffect(() => {
     if (!busy) return undefined
     const t = setTimeout(reload, 1500)
@@ -331,7 +332,6 @@ export function UnitPage() {
             <div className="stack" style={{ marginTop: 16 }}>{steps}</div>
           </details>
         ) : steps)}
-        {unit.status === 'outlining' && <Card title="Proposed topics"><Spinner label="Reading your notes and proposing topics…" /></Card>}
         {unit.status === 'outline_ready' && outline?.status === 'ready' && <Outline unit={unit} outline={outline} settings={settings} catalog={catalog} reload={reload} />}
         {unit.status === 'generating' && (
           <Card title="Making clips">

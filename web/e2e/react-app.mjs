@@ -1,14 +1,18 @@
-// US-78 (B7): the new React app end to end in headless Chrome, against the mock API (VITE_API_MODE=mock), so it runs
-// before Member A's endpoints exist. A teacher signs up with a UVA email, confirms it from the emailed link, makes a
-// class and a unit, uploads notes, approves the proposed outline, reviews the private draft and publishes it. A student
-// then opens the teacher's share link, signs up, lands in the class, plays the unit and answers a question. The page
-// must log no console errors or uncaught exceptions along the way. Run:
+// US-78 (B7): the new React app end to end in headless Chrome. A teacher signs up with a UVA email, confirms it from
+// the emailed link, signs in with the emailed new-device code, makes a class and a unit, uploads notes, approves the
+// proposed outline, reviews the private draft and publishes it. A student then opens the teacher's share link, signs
+// up, confirms, signs in, lands in the class, plays the unit and answers a question. The page must log no console
+// errors or uncaught exceptions along the way.
+//
+// Against the real backend (Member A's server, offline AI providers):
+//   (cd web && npm run build) && python3 learning/e2e_server.py
+//   APP=http://localhost:8766 MAIL_DIR=<the folder it prints> node web/e2e/react-app.mjs
+// Against the in-browser mock:
 //   VITE_API_MODE=mock npx vite --port 5175   (in web/)
-//   node e2e/react-app.mjs              (SHOTS=<dir> also saves a screenshot per step)
-// When the real API is up, point APP at a dev server without VITE_API_MODE; the emailed links then come from the
-// server's dev mail sink instead of window.__clipcademyMock, which this script does not cover yet.
+//   node e2e/react-app.mjs
+// SHOTS=<dir> also saves a screenshot per step.
 import assert from 'node:assert/strict'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import puppeteer from 'puppeteer-core'
@@ -28,7 +32,16 @@ const browser = await puppeteer.launch({ executablePath: CHROME })
 const page = await browser.newPage()
 await page.setViewport({ width: 1200, height: 900 })
 const problems = []
-page.on('console', (m) => { if (m.type() === 'error') problems.push(`console: ${m.text()}`) })
+// Chrome logs every failed request as a console error without its URL, so requests are checked by response instead.
+// Expected: the signed-out session probe, and the walkthrough endpoint the backend doesn't have yet (the client keeps
+// the seen tour in localStorage; see planning/FINAL_REFRESH_API_HANDOFF.md, React app gaps).
+const EXPECTED = [/^GET \/accounts\/me 401$/, /^POST \/accounts\/me\/tours 404$/, /^GET \/favicon\.ico 404$/]
+page.on('console', (m) => { if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) problems.push(`console: ${m.text()}`) })
+page.on('response', (r) => {
+  if (r.status() < 400) return
+  const line = `${r.request().method()} ${new URL(r.url()).pathname} ${r.status()}`
+  if (!EXPECTED.some((x) => x.test(line))) problems.push(`response: ${line}`)
+})
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`))
 
 const aria = (name, role) => `::-p-aria(${name}${role ? `[role="${role}"]` : ''})`
@@ -47,20 +60,44 @@ const step = async (s) => {
   }
 }
 
+// The newest email of one kind to one address: from the server's local mail folder, or from the mock's outbox.
+async function mail(to, purpose) {
+  for (let i = 0; i < 100; i++) {
+    let rows
+    if (process.env.MAIL_DIR) {
+      rows = readdirSync(process.env.MAIL_DIR).filter((f) => f.endsWith('.json'))
+        .map((f) => JSON.parse(readFileSync(join(process.env.MAIL_DIR, f), 'utf8')))
+    } else {
+      rows = await page.evaluate(() => window.__clipcademyMock?.outbox ?? [])
+    }
+    const hit = rows.filter((m) => m.to === to && m.purpose === purpose).at(-1)
+    if (hit) return hit.token
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  throw new Error(`no ${purpose} email to ${to}`)
+}
+
 async function signUpAndConfirm(email, name, role, landsOn = 'Your classes') {
+  const password = 'correct horse battery'
   await go('/signup')
   await heading('Create your account')
   await fill('UVA email', email)
-  await fill('Password', 'correct horse battery')
+  await fill('Password', password)
   await fill('Your name', name)
   await page.click(`input[name=role][value=${role}]`)
   await click('Create account')
   await heading('Check your UVA email')
-  const link = await page.waitForFunction((to) => {
-    const m = window.__clipcademyMock?.outbox.find((x) => x.to === to && x.kind === 'verify')
-    return m?.link
-  }, {}, email).then((h) => h.jsonValue())
-  await go(link)
+  await go(`/verify?token=${encodeURIComponent(await mail(email, 'verify'))}`)
+  await heading('Email confirmed')
+  await page.locator('main a::-p-text(Sign in)').click()
+  await heading('Sign in')
+  await fill('UVA email', email)
+  await fill('Password', password)
+  await click('Sign in')
+  // This browser is new to the account, so the server emails a 6-digit code.
+  await heading('Enter the 6-digit code')
+  await fill('Code from your email', await mail(email, 'signin'))
+  await click('Confirm')
   const dialog = await page.waitForSelector(aria('Welcome to ClipCademy', 'dialog'))
   await (await dialog.waitForSelector(aria('Skip for now', 'button'))).click()
   await heading(landsOn)
@@ -76,7 +113,7 @@ try {
 
   // Teacher
   await signUpAndConfirm(TEACHER, 'E2E Teacher', 'teacher')
-  await step('teacher signed up and confirmed the email link')
+  await step('teacher signed up, confirmed the email link and signed in with the emailed code')
   await fill('Class name', 'BIOL 2100 · e2e')
   await click('Create class')
   await heading('BIOL 2100 · e2e')
@@ -116,7 +153,7 @@ try {
   await page.goto(shareLink, { waitUntil: 'networkidle0' })
   await heading('Join a class')
   await click('Create an account', 'link')
-  // The join code waits through sign-up and email confirmation, so the student lands in the class.
+  // The join code waits through sign-up, confirmation and sign-in, so the student lands in the class.
   await signUpAndConfirm(STUDENT, 'E2E Student', 'student', 'BIOL 2100 · e2e')
   await step('student signed up from the share link and joined the class')
 
@@ -136,10 +173,11 @@ try {
   await page.reload({ waitUntil: 'networkidle0' })
   await heading(result)
   await page.locator('main button.btn-link::-p-text(Topics)').click()
-  await page.waitForFunction(() => document.body.innerText.includes('In progress'))
+  // One question can finish a topic (the offline pipeline makes one), so any started status counts.
+  await page.waitForFunction(() => /In progress|Complete|Needs review/.test(document.querySelector('main').innerText))
   await step('progress survives a reload')
 
-  assert.deepEqual(problems, [], 'no console errors or uncaught exceptions')
+  assert.deepEqual(problems, [], 'no console errors, uncaught exceptions or unexpected failed requests')
   await step('no console errors')
   console.log('react-app e2e passed')
 } catch (err) {

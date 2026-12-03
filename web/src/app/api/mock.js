@@ -1,31 +1,40 @@
-// In-browser stand-in for Member A's endpoints (planning/FINAL_REFRESH_API_CONTRACT.md).
-// The React tests run against it, and `VITE_API_MODE=mock npm run dev` uses it so the screens work before the real
-// API exists. It is a contract, not a security boundary: passwords and tokens are kept in plain memory here.
-// Emails are not sent; they go to `outbox` (shown in the dev mail panel), the way the spec asks local dev to work.
-import { BACKGROUNDS, CHARACTERS, STYLES, TOPIC_CAP_MAX, estimateFor } from '../sample/catalog.js'
+// In-browser stand-in for Member A's backend, speaking its wire format: the same paths, bodies, status codes, error
+// codes and response shapes as learning/courses.py and learning/accounts.py on `final-refresh-0`. The React tests run
+// against it (so they exercise client.js's translation), and `VITE_API_MODE=mock npm run dev` uses it to try the
+// screens without a server. It is a stand-in, not a security boundary: passwords are kept in plain memory.
+//
+// Emails are not sent. They land in `outbox` as the backend's local mail files do ({to, purpose, token}), and the dev
+// mail panel shows them.
+//
+// PROPOSED endpoints are not on the backend yet; the screens use them and planning/FINAL_REFRESH_API_HANDOFF.md asks
+// for them. On the real server they answer 404 until added.
+import { BACKGROUNDS, CHARACTERS, STYLES } from '../sample/catalog.js'
 import { SAMPLE_KEY, SAMPLE_OBJECTIVES, SAMPLE_OUTLINE_TOPICS } from '../sample/unit.js'
 
-const STORAGE_KEY = 'clipcademy-mock-v1'
-const UVA = /^[^\s@]+@virginia\.edu$/i
-const PUBLIC = new Set(['POST /auth/signup', 'POST /auth/verify', 'POST /auth/verify/resend', 'POST /auth/signin',
-  'POST /auth/signin/code', 'POST /auth/password/forgot', 'POST /auth/password/reset', 'POST /feedback', 'POST /waitlist'])
+const STORAGE_KEY = 'clipcademy-mock-v2'
+export const PROPOSED = ['POST /accounts/verify/resend', 'PATCH /teacher/classes/:id']
+const PUBLIC = new Set(['POST /accounts', 'POST /accounts/verify', 'POST /accounts/verify/resend', 'POST /accounts/session',
+  'POST /accounts/session/verify', 'POST /accounts/password-reset', 'POST /accounts/password-reset/confirm',
+  'POST /feedback', 'POST /waitlist'])
 
 class Fail extends Error {
-  constructor(status, code, message, field = null, extra = {}) {
+  constructor(status, field, message, code = null, details = {}) {
     super(message)
-    Object.assign(this, { status, code, field, extra })
+    Object.assign(this, { status, field, code, details })
   }
 }
 const fail = (...args) => { throw new Fail(...args) }
 const clone = (x) => (x === undefined ? undefined : JSON.parse(JSON.stringify(x)))
-const now = () => new Date().toISOString()
+const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z')
+const uuid = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`)
 
 function emptyState() {
-  return { seq: 1, users: [], session: null, devices: [], tokens: [], challenges: [], classes: [], members: [], units: [],
-    progress: {}, updates: {}, attempts: {}, feedback: [], waitlist: [], testimonials: [], pilot_results: null, paidCalls: 0 }
+  return { seq: 1, users: [], session: null, trusted: [], tokens: [], codes: [], classes: [], members: [], units: [],
+    sessions: {}, progress: {}, updates: {}, views: {}, attempts: {}, feedback: [], waitlist: [], testimonials: [],
+    pilot_results: null, paidCalls: 0 }
 }
 
-export function createMockServer({ persist = false, latency = 0, autoFinish = false } = {}) {
+export function createMockServer({ persist = false, latency = 0, autoFinish = false, adminToken = 'admin-token', outlineSupports = 4 } = {}) {
   let state = emptyState()
   if (persist) {
     try { state = { ...state, ...JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') } } catch { /* start fresh */ }
@@ -33,200 +42,173 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
   const outbox = state.outbox ?? []
   const save = () => { if (persist) localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...state, outbox })) }
   const id = (prefix) => `${prefix}_${(state.seq++).toString(36)}${Math.random().toString(36).slice(2, 6)}`
-  const code6 = () => {
+  const code6 = (taken) => {
     const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
     let c
     do c = Array.from({ length: 6 }, () => chars[Math.floor(Math.random() * chars.length)]).join('')
-    while (state.classes.some((k) => k.join_code === c))
+    while (taken(c))
     return c
   }
-  const digits6 = () => String(Math.floor(Math.random() * 1e6)).padStart(6, '0')
+  const codeTaken = (c) => state.classes.some((k) => k.join_code === c) || state.units.some((u) => u.join_code === c)
+  const mail = (to, purpose, token) => outbox.push({ to, purpose, token, sent_at: now() })
+  const settings = { outlineSupports }
 
-  // ---------- users and sessions ----------
-  const userOut = (u) => ({ user_id: u.user_id, email: u.email, display_name: u.display_name, role: u.role,
-    plan: u.plan, is_admin: !!u.is_admin, tours_seen: [...u.tours_seen] })
+  // ---------- accounts ----------
+  const accountView = (u) => ({ csrf_token: state.session.csrf, expires_at: state.session.expires_at,
+    user: { user_id: u.user_id, email: u.email, display_name: u.display_name, role: u.role }, signed_in: true })
   function startSession(user) {
-    state.session = { user_id: user.user_id, csrf: id('csrf') }
-    return { user: userOut(user), csrf_token: state.session.csrf }
+    state.session = { user_id: user.user_id, csrf: id('csrf'), expires_at: new Date(Date.now() + 8 * 3600e3).toISOString() }
+    return accountView(user)
   }
   const current = () => state.users.find((u) => u.user_id === state.session?.user_id)
-  const mail = (message) => outbox.push({ ...message, sent_at: now() })
-  const takeToken = (token, kind) => {
-    const t = state.tokens.find((x) => x.token === token && x.kind === kind && !x.used)
-    if (!t) fail(400, 'TOKEN_INVALID', 'This link has expired or was already used.')
-    t.used = true
-    return t
+  const signedIn = () => current() ?? fail(401, 'session', 'sign in to continue', 'SESSION_REQUIRED')
+  const teacher = () => { const u = signedIn(); if (u.role !== 'teacher') fail(403, 'role', 'teacher account required'); return u }
+  const student = () => { const u = signedIn(); if (u.role !== 'student') fail(403, 'role', 'student account required'); return u }
+  const uva = (email) => {
+    const e = String(email ?? '').trim().toLowerCase()
+    if (!/^[^\s@]+@virginia\.edu$/.test(e)) fail(400, 'account', 'email must be a UVA email address', 'INVALID_ACCOUNT')
+    return e
+  }
+  const issue = (user, purpose) => {
+    const token = id(purpose)
+    state.tokens.push({ token, purpose, user_id: user.user_id, used: false })
+    mail(user.email, purpose, token)
   }
 
-  function addUser({ email, display_name, role, password = 'correct horse', verified = true, plan = 'free', is_admin = false, tours_seen = [] }) {
-    const user = { user_id: id('u'), email: email.toLowerCase(), display_name, role, password, verified, plan, is_admin, tours_seen: [...tours_seen], created_at: now() }
+  function addUser({ email, display_name, role, password = 'correct horse', verified = true, plan = 'free' }) {
+    const user = { user_id: uuid(), email: email.toLowerCase(), display_name, role, password, verified, plan, created_at: now() }
     state.users.push(user)
     save()
     return user
   }
 
   // ---------- classes and units ----------
-  const classFor = (classId, user) => {
-    const cls = state.classes.find((c) => c.class_id === classId)
-    if (!cls || !(cls.owner_id === user.user_id || isMember(cls.class_id, user.user_id))) fail(404, 'NOT_FOUND', 'Class not found.')
-    return cls
-  }
+  const classRow = (c) => ({ class_id: c.class_id, owner_id: c.owner_id, name: c.name, join_code: c.join_code, created_at: c.created_at })
   const ownClass = (classId, user) => {
-    const cls = classFor(classId, user)
-    if (cls.owner_id !== user.user_id) fail(403, 'FORBIDDEN', 'Only the class’s teacher can do that.')
-    return cls
+    const cls = state.classes.find((c) => c.class_id === classId && c.owner_id === user.user_id)
+    return cls ?? fail(404, 'class_id', 'no such class')
   }
   const isMember = (classId, userId) => state.members.some((m) => m.class_id === classId && m.user_id === userId)
   const unitsOf = (classId) => state.units.filter((u) => u.class_id === classId).sort((a, b) => a.position - b.position)
-  const unitFor = (unitId, user, { owner = false } = {}) => {
+  const unitRow = (u) => ({ course_id: u.unit_id, class_id: u.class_id, title: u.title, join_code: u.join_code,
+    created_at: u.created_at, unit_order: u.position, archived_at: u.archived ? u.archived_at : null, approved: u.published ? 1 : 0 })
+  const ownUnit = (unitId, user) => {
     const unit = state.units.find((u) => u.unit_id === unitId)
-    if (!unit) fail(404, 'NOT_FOUND', 'Unit not found.')
-    const cls = classFor(unit.class_id, user)
-    if (owner && cls.owner_id !== user.user_id) fail(403, 'FORBIDDEN', 'Only the class’s teacher can do that.')
-    if (!owner && cls.owner_id !== user.user_id && (!unit.published || unit.archived)) fail(404, 'NOT_FOUND', 'Unit not found.')
+    if (!unit || state.classes.find((c) => c.class_id === unit.class_id)?.owner_id !== user.user_id) fail(404, 'course_id', 'no such course')
     return unit
-  }
-  const objectiveDone = (st) => st?.remediation_state?.objective_status === 'complete'
-  const objectiveDue = (st) => st?.remediation_state?.objective_status === 'needs_review'
-  function progressSummary(unit, userId) {
-    const total = unit.published?.objectives.length ?? 0
-    const mine = state.progress[`${userId}:${unit.unit_id}`] ?? {}
-    const states = Object.values(mine)
-    const done = states.filter(objectiveDone).length
-    const due = states.filter(objectiveDue).length
-    const started = states.some((s) => s.revision > 0)
-    return { done, total, due, status: done === total && total ? 'complete' : due ? 'needs_review' : started ? 'in_progress' : 'not_started' }
-  }
-  const unitOut = (u, viewer) => ({ unit_id: u.unit_id, class_id: u.class_id, title: u.title, position: u.position,
-    archived: u.archived, status: u.status, published_version: u.published?.version ?? 0,
-    ...(viewer?.role === 'student' ? { progress: progressSummary(u, viewer.user_id) } : {}) })
-  const classOut = (c, viewer) => {
-    const teacher = c.owner_id === viewer.user_id
-    return { class_id: c.class_id, name: c.name, role: teacher ? 'teacher' : 'student', ...(teacher ? { join_code: c.join_code } : {}),
-      unit_count: unitsOf(c.class_id).filter((u) => teacher || (u.published && !u.archived)).length,
-      student_count: state.members.filter((m) => m.class_id === c.class_id).length,
-      teacher_name: state.users.find((u) => u.user_id === c.owner_id)?.display_name ?? '' }
   }
 
   function addClass(ownerId, name) {
-    const cls = { class_id: id('c'), owner_id: ownerId, name, join_code: code6(), created_at: now() }
+    const cls = { class_id: uuid(), owner_id: ownerId, name, join_code: code6(codeTaken), created_at: now() }
     state.classes.push(cls)
     save()
     return cls
   }
   function newUnit(classId, title) {
-    const unit = { unit_id: id('unit'), class_id: classId, title, position: unitsOf(classId).length, archived: false,
-      status: 'empty', materials: [], settings: { topic_cap: 4, split_instructions: '', style: 'stick_figure', character: 'nerd', background: 'grass_sky' },
+    const unit = { unit_id: id('unit'), class_id: classId, title, join_code: code6(codeTaken), created_at: now(),
+      position: unitsOf(classId).filter((u) => !u.archived).length, archived: false, archived_at: null, materials: [],
       outline: null, job: null, draft: null, published: null, review_events: [] }
     state.units.push(unit)
     return unit
   }
-  function makeContent(unit, version) {
-    const topics = unit.outline?.topics?.length ? unit.outline.topics : null
-    const objectives = clone(SAMPLE_OBJECTIVES).map((o, i) => (topics?.[i] ? { ...o, label: topics[i].name } : o))
-    return { version, version_id: `${unit.unit_id}-v${version}`, objectives }
+  function makeContent(unit, version, labels) {
+    const objectives = clone(SAMPLE_OBJECTIVES).map((o, i) => (labels?.[i] ? { ...o, label: labels[i] } : o))
+    return { version, version_id: uuid(), objectives }
   }
   function addPublishedUnit(classId, title) {
     const unit = newUnit(classId, title)
-    unit.materials = [{ name: 'notes.pdf', size: 48213 }]
+    unit.materials = [{ name: 'source_seed.pdf', size: 48213, uploaded_at: now() }]
     unit.published = makeContent(unit, 1)
-    unit.status = 'published'
+    unit.review_events.unshift({ decision: 'approved', reviewer: 'Seed', version: 1, decided_at: now(), checks: {}, corrections: '', reason: '' })
     save()
     return unit
   }
   function joinClass(userId, code) {
-    const cls = state.classes.find((c) => c.join_code === String(code).toUpperCase())
-    if (!cls) fail(404, 'CODE_UNKNOWN', 'No class has that code. Check it with your teacher.', 'code')
+    const cls = state.classes.find((c) => c.join_code === String(code ?? '').toUpperCase())
+    if (!cls) fail(404, 'join_code', 'no class uses that code')
     if (!isMember(cls.class_id, userId)) state.members.push({ class_id: cls.class_id, user_id: userId, joined_at: now() })
     save()
     return cls
   }
 
-  // ---------- outline and generation ----------
-  function finishOutline(unitId, { supported } = {}) {
-    const unit = state.units.find((u) => u.unit_id === unitId)
-    const cap = unit.settings.topic_cap
-    const n = Math.min(cap, supported ?? Math.min(cap, 4))
-    unit.outline = {
-      status: 'ready', requested_cap: cap, split_instructions: unit.settings.split_instructions,
-      reason: n < cap ? `Your notes only support ${n} distinct topic${n === 1 ? '' : 's'}; you asked for up to ${cap}.` : null,
-      topics: SAMPLE_OUTLINE_TOPICS.slice(0, n).map((t, i) => ({ topic_id: `t${i + 1}`, ...t, style: null, character: null, background: null })),
-    }
-    unit.status = 'outline_ready'
-    save()
-  }
+  // ---------- generation and review ----------
   function finishGeneration(unitId) {
     const unit = state.units.find((u) => u.unit_id === unitId)
-    const content = makeContent(unit, (unit.published?.version ?? 0) + 1)
-    const clips = content.objectives.flatMap((o) => o.clips.map((c) => ({ ...c, objective_id: o.objective_id, teaching_goal: c.transcript, source_refs: ['notes.pdf p. 2'] })))
+    const content = makeContent(unit, (unit.published?.version ?? 0) + 1, unit.job?.labels)
+    const clips = content.objectives.flatMap((o) => [...o.clips, ...Object.values(o.followups)].map((c) => ({ ...c,
+      objective_id: o.objective_id, topic_id: o.topic_id, template: 'board', kind: 'lesson', teaching_goal: c.transcript, source_refs: ['notes.pdf p. 2'] })))
     const questions = content.objectives.flatMap((o) => o.questions.map((q) => {
       const key = SAMPLE_KEY.questions[q.question_id]
-      return { ...q, objective_id: o.objective_id, correct_choice_id: key.correct, source_refs: ['notes.pdf p. 3'],
+      return { ...q, objective_id: o.objective_id, objective_label: o.label, correct_choice_id: key.correct, source_refs: ['notes.pdf p. 3'],
         feedback: Object.fromEntries(q.choices.map((c) => [c.choice_id, c.choice_id === key.correct ? SAMPLE_KEY.feedback.right : SAMPLE_KEY.feedback[key.wrong[c.choice_id]]])) }
     }))
-    unit.job = { status: 'done', stage: 'Ready for review', message: null }
-    unit.draft = { manifest_hash: id('m'), created_at: now(), content, clips, questions,
+    unit.job = { ...unit.job, status: 'done', stage: 'Ready for review', finished_at: now() }
+    unit.draft = { manifest_hash: id('m'), created_at: now(), version_id: content.version_id, content, clips, questions,
       completeness: content.objectives.map((o) => ({ objective_id: o.objective_id, label: o.label, intro_clips: o.clips.length,
         required_questions: o.questions.length, retry_questions: Object.keys(o.retries).length,
         followup_clips: Object.keys(o.followups).length, misconceptions: 1, problems: [] })) }
-    unit.status = 'in_review'
     save()
   }
   function publish(unit, reviewer, extra = {}) {
     const previous = unit.published
     unit.published = unit.draft.content
-    unit.review_events.unshift({ decision: 'approved', version: unit.published.version, reviewer, decided_at: now(), ...extra })
+    unit.review_events.unshift({ decision: 'approved', version: unit.published.version, reviewer, decided_at: now(),
+      checks: extra.checks ?? {}, corrections: extra.corrections ?? '', reason: '', review_seconds: extra.review_seconds ?? null })
     unit.draft = null
-    unit.status = 'published'
     if (previous) noteUpdate(unit, previous)
   }
-  // US-71: students who started an earlier version get a notice and keep the progress that still applies.
+  // US-71, as the backend does on reapproval: each started session moves to the new version with a notice, and
+  // progress on questions that still exist is kept.
   function noteUpdate(unit, previous) {
     const questions = (content) => new Map(content.objectives.flatMap((o) => o.questions.map((q) => [q.question_id, q.prompt])))
     const oldQ = questions(previous)
     const newQ = questions(unit.published)
     const oldClips = new Set(previous.objectives.flatMap((o) => o.clips.map((c) => c.title)))
-    const added_clips = unit.published.objectives.flatMap((o) => o.clips).filter((c) => !oldClips.has(c.title)).length
-    const changed_questions = [...newQ].filter(([id, prompt]) => oldQ.get(id) !== prompt).length
-    const removed_questions = [...oldQ.keys()].filter((id) => !newQ.has(id)).length
-    for (const key of Object.keys(state.progress)) {
-      if (!key.endsWith(`:${unit.unit_id}`)) continue
-      state.updates[key] = { version: unit.published.version, added_clips, changed_questions, removed_questions }
+    const notice = { previous_version: previous.version,
+      new_clips: unit.published.objectives.flatMap((o) => o.clips).filter((c) => !oldClips.has(c.title)).length,
+      new_questions: [...newQ.keys()].filter((q) => !oldQ.has(q)).length,
+      removed_questions: [...oldQ.keys()].filter((q) => !newQ.has(q)).length,
+      changed_questions: [...newQ].filter(([q, prompt]) => oldQ.has(q) && oldQ.get(q) !== prompt).length }
+    const keys = new Set([...Object.keys(state.progress), ...Object.keys(state.sessions)].filter((k) => k.endsWith(`:${unit.unit_id}`)))
+    for (const key of keys) {
+      state.updates[key] = notice
       const ids = new Set(unit.published.objectives.map((o) => o.objective_id))
-      for (const oid of Object.keys(state.progress[key])) if (!ids.has(oid)) delete state.progress[key][oid]
+      for (const oid of Object.keys(state.progress[key] ?? {})) {
+        if (!ids.has(oid)) delete state.progress[key][oid]
+        else state.progress[key][oid].revision += 1
+      }
     }
   }
   // Test and demo hook: the teacher re-approves an edited version.
   function republishUnit(unitId, edit = (content) => content) {
     const unit = state.units.find((u) => u.unit_id === unitId)
-    const next = edit(clone({ ...unit.published, version: unit.published.version + 1, version_id: `${unit.unit_id}-v${unit.published.version + 1}` }))
+    const next = edit(clone({ ...unit.published, version: unit.published.version + 1, version_id: uuid() }))
     unit.draft = { manifest_hash: id('m'), content: next }
     publish(unit, 'Teacher')
     save()
   }
 
   // ---------- grading (mirrors learning/grading.py) ----------
-  function grade(unit, userId, body) {
-    const key = `${userId}:${unit.unit_id}`
+  function grade(unit, key, body) {
     if (body.attempt_id && state.attempts[body.attempt_id]) return clone(state.attempts[body.attempt_id])
-    if (body.version != null && body.version !== unit.published.version) fail(409, 'VERSION_CHANGED', 'This unit was updated.', 'course_version')
     const obj = unit.published.objectives.find((o) => o.objective_id === body.objective_id)
-    if (!obj) fail(400, 'INVALID', 'Unknown topic.', 'objective_id')
+    if (!obj) fail(400, 'objective_id', 'unknown objective in this class')
     const packet = SAMPLE_KEY.objectives[obj.objective_id]
     const mine = (state.progress[key] ??= {})
     const st = (mine[obj.objective_id] ??= { revision: 0, remediation_state: {} })
-    if ((body.expected_revision ?? 0) !== st.revision) {
-      fail(409, 'STATE_CONFLICT', 'This topic moved on in another tab.', 'expected_revision', { snapshot: clone(st) })
-    }
+    const snapshot = () => ({ ...clone(st), version: unit.published.version, version_id: unit.published.version_id, objective_id: obj.objective_id })
+    if (!['sure', 'unsure', 'guessed'].includes(body.confidence)) fail(400, 'confidence', 'must be sure, unsure, or guessed')
+    if (!Number.isInteger(body.expected_revision)) fail(400, 'expected_revision', 'must be the current integer revision')
+    if (body.expected_revision !== st.revision) fail(409, 'expected_revision', 'progress changed; resume from the latest snapshot', 'STATE_CONFLICT', { snapshot: snapshot() })
     const s = { objective_status: 'in_progress', expected_question_id: packet.required[0], remediation_count: 0,
       satisfied_question_ids: [], asked_retry_ids: [], ...st.remediation_state }
-    if (s.objective_status !== 'in_progress') fail(409, 'STATE_CONFLICT', 'Restart this topic first.', 'objective_status', { snapshot: clone(st) })
-    if (body.question_id !== s.expected_question_id) fail(409, 'STATE_CONFLICT', 'That isn’t the current question.', 'question_id', { snapshot: clone(st) })
-    if (!['sure', 'unsure', 'guessed'].includes(body.confidence)) fail(400, 'INVALID', 'Say how sure you are.', 'confidence')
+    if (s.objective_status !== 'in_progress') fail(409, 'remediation_state.objective_status', `objective is already ${s.objective_status}; restart first`, 'STATE_CONFLICT', { snapshot: snapshot() })
+    if (body.question_id !== s.expected_question_id) fail(409, 'question_id', `expected ${s.expected_question_id}`, 'STATE_CONFLICT', { snapshot: snapshot() })
     const qk = SAMPLE_KEY.questions[body.question_id]
     const correct = body.selected_choice_id === qk.correct
     const result = { attempt_id: body.attempt_id, question_id: body.question_id, correct, action: null, next_question_id: null,
-      next_video_request: null, review_points: null, feedback: correct ? SAMPLE_KEY.feedback.right : SAMPLE_KEY.feedback[qk.wrong[body.selected_choice_id]] }
+      next_video_request: null, review_points: null, misconception_id: null, source_refs: [],
+      feedback: correct ? SAMPLE_KEY.feedback.right : SAMPLE_KEY.feedback[qk.wrong[body.selected_choice_id]] }
     if (correct) {
       if (!s.satisfied_question_ids.includes(qk.counts_for)) s.satisfied_question_ids.push(qk.counts_for)
       const remaining = packet.required.filter((q) => !s.satisfied_question_ids.includes(q))
@@ -242,360 +224,405 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
       } else {
         s.remediation_count += 1
         s.asked_retry_ids.push(m.retry_question_ids[seen])
-        Object.assign(result, { action: 'review_again', next_question_id: m.retry_question_ids[seen],
-          next_video_request: { objective_id: obj.objective_id, variant_id: m.variant_ids[seen], teaching_goal: m.teaching_goal } })
+        Object.assign(result, { action: 'review_again', misconception_id: mid, next_question_id: m.retry_question_ids[seen],
+          next_video_request: { topic_id: obj.topic_id, objective_id: obj.objective_id, variant_id: m.variant_ids[seen], teaching_goal: m.teaching_goal } })
       }
     }
     s.expected_question_id = result.next_question_id
     st.revision += 1
     st.remediation_state = s
-    Object.assign(result, { revision: st.revision, remediation_state: clone(s) })
+    Object.assign(result, { revision: st.revision, remediation_state: clone(s), version_id: unit.published.version_id })
     if (body.attempt_id) state.attempts[body.attempt_id] = clone(result)
-    save()
     return result
+  }
+  function unitProgress(unit, userId) {
+    const key = `${userId}:${unit.unit_id}`
+    const states = Object.values(state.progress[key] ?? {})
+    const statuses = states.map((p) => p.remediation_state?.objective_status)
+    const clips = unit.published ? unit.published.objectives.flatMap((o) => [...o.clips, ...Object.values(o.followups)]).length : 0
+    return { started: !!state.sessions[key] || states.some((p) => p.revision > 0),
+      answers: states.reduce((n, p) => n + (p.remediation_state?.satisfied_question_ids?.length ?? 0), 0),
+      objectives_complete: statuses.filter((x) => x === 'complete').length,
+      objectives_need_review: statuses.filter((x) => x === 'needs_review').length,
+      clips_viewed: (state.views[key] ?? []).length, clips_total: clips }
   }
 
   // ---------- routes ----------
   const routes = []
-  const on = (method, pattern, handler) => routes.push({ method, re: new RegExp(`^${pattern.replace(/:(\w+)/g, '(?<$1>[^/?]+)')}(?:\\?.*)?$`), handler, pattern })
-  const signedIn = () => current() ?? fail(401, 'SIGNED_OUT', 'Please sign in again.')
-  const teacher = () => { const u = signedIn(); if (u.role !== 'teacher') fail(403, 'FORBIDDEN', 'Only teachers can do that.'); return u }
-  const admin = () => { const u = signedIn(); if (!u.is_admin) fail(403, 'FORBIDDEN', 'Admins only.'); return u }
+  const on = (method, pattern, handler) => routes.push({ method, re: new RegExp(`^${pattern.replace(/:(\w+)/g, '(?<$1>[^/?]+)')}$`), handler, pattern })
   const text = (v) => (typeof v === 'string' ? v.trim() : '')
-  const catalogFor = (user) => {
-    const premium = user?.plan === 'premium'
-    const mark = (list) => list.map((x) => ({ ...x, available: x.plan === 'free' || premium }))
-    return { plan: user?.plan ?? 'free', styles: mark(STYLES), characters: mark(CHARACTERS), backgrounds: mark(BACKGROUNDS) }
-  }
-  const checkPlan = (user, picks) => {
-    const lists = { style: STYLES, character: CHARACTERS, background: BACKGROUNDS }
-    for (const [field, value] of Object.entries(picks)) {
-      if (value == null) continue
-      const item = lists[field].find((x) => x.id === value)
-      if (!item) fail(400, 'INVALID', `Unknown ${field}.`, field)
-      if (item.plan === 'premium' && user.plan !== 'premium') fail(403, 'PLAN_REQUIRED', `${item.name} is part of Premium.`, field)
-    }
-  }
-  const teacherView = (unit) => ({
-    unit: unitOut(unit), materials: clone(unit.materials), settings: clone(unit.settings), outline: clone(unit.outline),
-    estimate: estimateFor(unit.outline?.topics?.length ?? unit.settings.topic_cap), job: clone(unit.job),
-    draft: unit.draft && { manifest_hash: unit.draft.manifest_hash, created_at: unit.draft.created_at, completeness: unit.draft.completeness,
-      clips: unit.draft.clips, questions: unit.draft.questions },
-    published: unit.published && { version: unit.published.version, objectives: unit.published.objectives.map((o) => ({ objective_id: o.objective_id, label: o.label, clips: o.clips.length, questions: o.questions.length })) },
-    review_events: clone(unit.review_events),
-  })
+  const requireAdmin = (headers) => { if (headers['X-Admin-Token'] !== adminToken) fail(401, 'admin', 'admin authorization required') }
+  const premiumUser = (u) => u.plan === 'premium'
+  const catalogIds = { styles: STYLES, characters: CHARACTERS }
 
   // Accounts
-  on('POST', '/auth/signup', ({ body }) => {
-    const email = text(body.email).toLowerCase()
-    if (!UVA.test(email)) fail(400, 'EMAIL_DOMAIN', 'Use your @virginia.edu email address.', 'email')
-    if (typeof body.password !== 'string' || body.password.length < 10) fail(400, 'WEAK_PASSWORD', 'Use at least 10 characters.', 'password')
-    if (!text(body.display_name)) fail(400, 'INVALID', 'Enter your name.', 'display_name')
-    if (!['teacher', 'student'].includes(body.role)) fail(400, 'INVALID', 'Choose teacher or student.', 'role')
+  on('POST', '/accounts', ({ body }) => {
+    const email = uva(body.email)
+    if (typeof body.password !== 'string' || body.password.length < 10) fail(400, 'account', 'password must be at least 10 characters', 'INVALID_ACCOUNT')
+    if (!text(body.display_name) || text(body.display_name).length > 100) fail(400, 'account', 'display name must contain 1 to 100 characters', 'INVALID_ACCOUNT')
+    if (!['teacher', 'student'].includes(body.role)) fail(400, 'account', 'role must be teacher or student', 'INVALID_ACCOUNT')
     if (!state.users.some((u) => u.email === email)) {
-      const user = addUser({ email, display_name: text(body.display_name), role: body.role, password: body.password, verified: false })
-      const token = id('verify')
-      state.tokens.push({ token, kind: 'verify', user_id: user.user_id })
-      mail({ kind: 'verify', to: email, token, link: `/verify?token=${token}` })
+      issue(addUser({ email, display_name: text(body.display_name), role: body.role, password: body.password, verified: false }), 'verify')
     }
-    return [202, { status: 'verification_sent' }]
+    return [202, { accepted: true }]
   })
-  on('POST', '/auth/verify', ({ body }) => {
-    const t = takeToken(body.token, 'verify')
-    const user = state.users.find((u) => u.user_id === t.user_id) ?? fail(400, 'TOKEN_INVALID', 'This link has expired or was already used.')
-    user.verified = true
-    return [200, startSession(user)]
+  on('POST', '/accounts/verify', ({ body }) => {
+    const t = state.tokens.find((x) => x.token === body.token && x.purpose === 'verify' && !x.used)
+    if (!t) fail(400, 'token', 'verification link is invalid or expired', 'TOKEN_INVALID')
+    t.used = true
+    state.users.find((u) => u.user_id === t.user_id).verified = true
+    return [200, { verified: true }]
   })
-  on('POST', '/auth/verify/resend', ({ body }) => {
+  on('POST', '/accounts/verify/resend', ({ body }) => { // PROPOSED
     const user = state.users.find((u) => u.email === text(body.email).toLowerCase() && !u.verified)
-    if (user) {
-      const token = id('verify')
-      state.tokens.push({ token, kind: 'verify', user_id: user.user_id })
-      mail({ kind: 'verify', to: user.email, token, link: `/verify?token=${token}` })
-    }
-    return [202, { status: 'verification_sent' }]
+    if (user) issue(user, 'verify')
+    return [202, { accepted: true }]
   })
-  on('POST', '/auth/signin', ({ body }) => {
-    const user = state.users.find((u) => u.email === text(body.email).toLowerCase())
-    if (!user || user.password !== body.password) fail(401, 'INVALID_CREDENTIALS', 'Email or password is not correct.')
-    if (!user.verified) fail(403, 'EMAIL_UNVERIFIED', 'Confirm your email first. We can send the link again.')
-    if (!state.devices.includes(`${user.user_id}:${body.device_id}`)) {
-      const challenge_id = id('ch')
-      const code = digits6()
-      state.challenges.push({ challenge_id, code, user_id: user.user_id, device_id: body.device_id, tries: 0 })
-      mail({ kind: 'code', to: user.email, code })
-      return [202, { status: 'code_required', challenge_id }]
+  on('POST', '/accounts/session', ({ body }) => {
+    const user = state.users.find((u) => u.email === text(body.email).toLowerCase() && u.verified)
+    if (!user || user.password !== body.password) fail(401, 'credentials', 'email or password is incorrect', 'SIGNIN_FAILED')
+    if (!state.trusted.includes(user.user_id)) {
+      const code = String(Math.floor(Math.random() * 1e6)).padStart(6, '0')
+      state.codes = state.codes.filter((c) => c.user_id !== user.user_id).concat({ user_id: user.user_id, code })
+      mail(user.email, 'signin', code)
+      return [202, { verification_required: true, delivery: 'email' }]
     }
     return [200, startSession(user)]
   })
-  on('POST', '/auth/signin/code', ({ body }) => {
-    const ch = state.challenges.find((c) => c.challenge_id === body.challenge_id)
-    if (!ch || ch.tries >= 5) fail(400, 'CODE_EXPIRED', 'That code has expired. Sign in again for a new one.')
-    if (ch.code !== String(body.code ?? '').trim()) {
-      ch.tries += 1
-      fail(400, ch.tries >= 5 ? 'CODE_EXPIRED' : 'CODE_INVALID', ch.tries >= 5 ? 'Too many tries. Sign in again for a new code.' : 'That code isn’t right.', 'code')
-    }
-    state.challenges = state.challenges.filter((c) => c !== ch)
-    state.devices.push(`${ch.user_id}:${ch.device_id}`)
-    return [200, startSession(state.users.find((u) => u.user_id === ch.user_id))]
-  })
-  on('POST', '/auth/password/forgot', ({ body }) => {
+  on('POST', '/accounts/session/verify', ({ body }) => {
     const user = state.users.find((u) => u.email === text(body.email).toLowerCase())
-    if (user) {
-      const token = id('reset')
-      state.tokens.push({ token, kind: 'reset', user_id: user.user_id })
-      mail({ kind: 'reset', to: user.email, token, link: `/reset?token=${token}` })
-    }
-    return [202, { status: 'reset_sent' }]
+    const c = user && state.codes.find((x) => x.user_id === user.user_id && x.code === String(body.code ?? ''))
+    if (!c) fail(401, 'code', 'code is invalid, expired, or already used', 'SIGNIN_CODE_INVALID')
+    state.codes = state.codes.filter((x) => x !== c)
+    if (body.remember_device === true && !state.trusted.includes(user.user_id)) state.trusted.push(user.user_id)
+    return [200, startSession(user)]
   })
-  on('POST', '/auth/password/reset', ({ body }) => {
-    if (typeof body.password !== 'string' || body.password.length < 10) fail(400, 'WEAK_PASSWORD', 'Use at least 10 characters.', 'password')
-    const t = takeToken(body.token, 'reset')
-    const user = state.users.find((u) => u.user_id === t.user_id)
-    user.password = body.password
-    if (state.session?.user_id === user.user_id) state.session = null // every session ends
-    return [200, { status: 'password_reset' }]
+  on('POST', '/accounts/password-reset', ({ body }) => {
+    const user = state.users.find((u) => u.email === text(body.email).toLowerCase() && u.verified)
+    if (user) issue(user, 'reset')
+    return [202, { accepted: true }]
   })
-  on('GET', '/auth/me', () => { const u = signedIn(); return [200, { user: userOut(u), csrf_token: state.session.csrf }] })
-  on('POST', '/auth/signout', () => { state.session = null; return [204, null] })
-  on('DELETE', '/auth/me', ({ body }) => {
+  on('POST', '/accounts/password-reset/confirm', ({ body }) => {
+    const t = state.tokens.find((x) => x.token === body.token && x.purpose === 'reset' && !x.used)
+    if (!t || typeof body.password !== 'string' || body.password.length < 10) fail(400, 'token', 'reset link is invalid or expired, or password is too short', 'RESET_INVALID')
+    t.used = true
+    state.users.find((u) => u.user_id === t.user_id).password = body.password
+    if (state.session?.user_id === t.user_id) state.session = null // every session ends
+    return [200, { password_reset: true }]
+  })
+  on('GET', '/accounts/me', () => [200, accountView(signedIn())])
+  on('DELETE', '/accounts/session', () => { signedIn(); state.session = null; return [200, { signed_out: true }] })
+  on('DELETE', '/accounts/me', () => {
     const u = signedIn()
-    if (u.password !== body?.password) fail(401, 'INVALID_CREDENTIALS', 'That password isn’t right.', 'password')
     state.users = state.users.filter((x) => x !== u)
     state.members = state.members.filter((m) => m.user_id !== u.user_id)
     for (const key of Object.keys(state.progress)) if (key.startsWith(`${u.user_id}:`)) delete state.progress[key]
     state.session = null
-    return [204, null]
-  })
-  on('POST', '/auth/me/tours', ({ body }) => {
-    const u = signedIn()
-    if (!['teacher', 'student'].includes(body.tour)) fail(400, 'INVALID', 'Unknown tour.', 'tour')
-    if (!u.tours_seen.includes(body.tour)) u.tours_seen.push(body.tour)
-    return [200, { user: userOut(u) }]
+    return [200, { deleted: true }]
   })
 
-  // Classes and units
-  on('GET', '/classes', () => {
-    const u = signedIn()
-    const list = state.classes.filter((c) => c.owner_id === u.user_id || isMember(c.class_id, u.user_id))
-    return [200, { classes: list.map((c) => classOut(c, u)) }]
+  // Plans
+  on('GET', '/plans', () => [200, {
+    plans: [{ id: 'free', price_label: 'Free', estimated_units_per_month: 3, estimated_characters: 3, estimated_styles: 1 },
+      { id: 'premium', price_label: 'Coming soon', estimated_units_per_month: 20, estimated_characters: 9, estimated_styles: 3, waitlist_path: '/waitlist' }],
+    limits_are_estimates: true,
+    backgrounds: BACKGROUNDS.map((b) => ({ id: b.id, label: b.name })),
+    styles: STYLES.map((x) => ({ id: x.id, label: x.name, tier: x.plan })),
+    characters: CHARACTERS.map((x) => ({ id: x.id, label: x.name, tier: x.plan })),
+  }])
+  on('GET', '/plans/me', () => [200, { tier: premiumUser(signedIn()) ? 'premium' : 'free' }])
+
+  // Teacher classes and units
+  on('GET', '/teacher/classes', () => {
+    const u = teacher()
+    return [200, { classes: state.classes.filter((c) => c.owner_id === u.user_id).map(classRow) }]
   })
-  on('POST', '/classes', ({ body }) => {
+  on('POST', '/teacher/classes', ({ body }) => {
     const u = teacher()
     const name = text(body.name)
-    if (!name || name.length > 120) fail(400, 'INVALID', 'Give the class a name (up to 120 characters).', 'name')
-    return [201, { class: classOut(addClass(u.user_id, name), u) }]
+    if (!name || name.length > 120) fail(400, 'name', 'class name must contain 1 to 120 characters')
+    const cls = addClass(u.user_id, name)
+    return [201, { ...classRow(cls), share_link: `/classes/join/${cls.join_code}` }]
   })
-  on('POST', '/classes/join', ({ body }) => {
-    const u = signedIn()
-    if (u.role !== 'student') fail(403, 'FORBIDDEN', 'Teachers can’t join classes as students.')
-    return [200, { class: classOut(joinClass(u.user_id, text(body.code)), u) }]
-  })
-  on('GET', '/classes/:id', ({ params }) => {
-    const u = signedIn()
-    const cls = classFor(params.id, u)
-    const teacherView = cls.owner_id === u.user_id
-    const units = unitsOf(cls.class_id).filter((x) => teacherView || (x.published && !x.archived)).map((x) => unitOut(x, u))
-    const roster = teacherView ? state.members.filter((m) => m.class_id === cls.class_id).map((m) => {
-      const s = state.users.find((x) => x.user_id === m.user_id)
-      return { user_id: s.user_id, display_name: s.display_name, email: s.email, joined_at: m.joined_at }
-    }) : undefined
-    return [200, { class: classOut(cls, u), units, ...(roster ? { roster } : {}) }]
-  })
-  on('PATCH', '/classes/:id', ({ params, body }) => {
-    const cls = ownClass(params.id, signedIn())
+  on('PATCH', '/teacher/classes/:id', ({ params, body }) => { // PROPOSED
+    const cls = ownClass(params.id, teacher())
     const name = text(body.name)
-    if (!name || name.length > 120) fail(400, 'INVALID', 'Give the class a name (up to 120 characters).', 'name')
+    if (!name || name.length > 120) fail(400, 'name', 'class name must contain 1 to 120 characters')
     cls.name = name
-    return [200, { class: classOut(cls, current()) }]
+    return [200, classRow(cls)]
   })
-  on('POST', '/classes/:id/code', ({ params }) => {
-    const cls = ownClass(params.id, signedIn())
-    cls.join_code = code6()
-    return [200, { join_code: cls.join_code }]
+  on('GET', '/teacher/classes/:id/units', ({ params }) => [200, { units: unitsOf(ownClass(params.id, teacher()).class_id).map(unitRow) }])
+  on('POST', '/teacher/classes/:id/units', ({ params, body }) => {
+    const cls = ownClass(params.id, teacher())
+    const title = text(body.title)
+    if (!title || title.length > 120) fail(400, 'title', 'unit title must contain 1 to 120 characters')
+    return [201, unitRow(newUnit(cls.class_id, title))]
   })
-  on('DELETE', '/classes/:id/students/:uid', ({ params }) => {
-    const cls = ownClass(params.id, signedIn())
+  on('POST', '/teacher/classes/:id/units/reorder', ({ params, body }) => {
+    const cls = ownClass(params.id, teacher())
+    const active = unitsOf(cls.class_id).filter((x) => !x.archived).map((x) => x.unit_id)
+    const ids = body.unit_ids
+    if (!Array.isArray(ids) || ids.length !== active.length || new Set(ids).size !== ids.length || !active.every((x) => ids.includes(x))) {
+      fail(400, 'unit_ids', 'send every active unit ID exactly once')
+    }
+    ids.forEach((uid, i) => { state.units.find((x) => x.unit_id === uid).position = i })
+    return [200, { units: unitsOf(cls.class_id).map(unitRow) }]
+  })
+  on('PATCH', '/teacher/classes/:id/units/:uid', ({ params, body }) => {
+    const cls = ownClass(params.id, teacher())
+    const unit = state.units.find((x) => x.unit_id === params.uid && x.class_id === cls.class_id && !x.archived) ?? fail(404, 'course_id', 'no such active unit')
+    const title = text(body.title)
+    if (!title || title.length > 120) fail(400, 'title', 'unit title must contain 1 to 120 characters')
+    unit.title = title
+    return [200, unitRow(unit)]
+  })
+  on('DELETE', '/teacher/classes/:id/units/:uid', ({ params }) => {
+    const cls = ownClass(params.id, teacher())
+    const unit = state.units.find((x) => x.unit_id === params.uid && x.class_id === cls.class_id && !x.archived) ?? fail(404, 'course_id', 'no such active unit')
+    Object.assign(unit, { archived: true, archived_at: now() })
+    return [200, { archived: true }]
+  })
+  on('GET', '/teacher/classes/:id/members', ({ params }) => {
+    const cls = ownClass(params.id, teacher())
+    return [200, { members: state.members.filter((m) => m.class_id === cls.class_id).map((m) => {
+      const s = state.users.find((x) => x.user_id === m.user_id)
+      return { user_id: s.user_id, display_name: s.display_name, joined_at: m.joined_at }
+    }) }]
+  })
+  on('DELETE', '/teacher/classes/:id/members/:uid', ({ params }) => {
+    const cls = ownClass(params.id, teacher())
+    const before = state.members.length
     state.members = state.members.filter((m) => !(m.class_id === cls.class_id && m.user_id === params.uid))
-    return [204, null]
+    return [200, { removed: state.members.length < before }]
   })
-  on('GET', '/classes/:id/progress', ({ params }) => {
-    const cls = ownClass(params.id, signedIn())
+  on('POST', '/teacher/classes/:id/join-code', ({ params }) => {
+    const cls = ownClass(params.id, teacher())
+    cls.join_code = code6(codeTaken)
+    return [200, { ...classRow(cls), share_link: `/classes/join/${cls.join_code}` }]
+  })
+  on('GET', '/teacher/classes/:id/progress', ({ params }) => {
+    const cls = ownClass(params.id, teacher())
     const units = unitsOf(cls.class_id).filter((x) => x.published && !x.archived)
     const students = state.members.filter((m) => m.class_id === cls.class_id).map((m) => {
       const s = state.users.find((x) => x.user_id === m.user_id)
-      return { user_id: s.user_id, display_name: s.display_name, units: Object.fromEntries(units.map((x) => [x.unit_id, progressSummary(x, s.user_id)])) }
+      return { user_id: s.user_id, display_name: s.display_name, units: Object.fromEntries(units.map((x) => [x.unit_id, unitProgress(x, s.user_id)])) }
     })
-    return [200, { units: units.map((x) => ({ unit_id: x.unit_id, title: x.title })), students }]
-  })
-  on('POST', '/classes/:id/units', ({ params, body }) => {
-    const cls = ownClass(params.id, signedIn())
-    const title = text(body.title)
-    if (!title || title.length > 120) fail(400, 'INVALID', 'Give the unit a title (up to 120 characters).', 'title')
-    return [201, { unit: unitOut(newUnit(cls.class_id, title)) }]
-  })
-  on('POST', '/classes/:id/units/order', ({ params, body }) => {
-    const cls = ownClass(params.id, signedIn())
-    const ids = unitsOf(cls.class_id).map((x) => x.unit_id)
-    if (!Array.isArray(body.unit_ids) || body.unit_ids.length !== ids.length || !ids.every((x) => body.unit_ids.includes(x))) {
-      fail(400, 'INVALID', 'List every unit once.', 'unit_ids')
-    }
-    body.unit_ids.forEach((uid, i) => { state.units.find((x) => x.unit_id === uid).position = i })
-    return [200, { units: unitsOf(cls.class_id).map((x) => unitOut(x)) }]
-  })
-  on('PATCH', '/units/:id', ({ params, body }) => {
-    const unit = unitFor(params.id, signedIn(), { owner: true })
-    if (body.title !== undefined) {
-      const title = text(body.title)
-      if (!title || title.length > 120) fail(400, 'INVALID', 'Give the unit a title (up to 120 characters).', 'title')
-      unit.title = title
-    }
-    if (body.archived !== undefined) unit.archived = !!body.archived
-    return [200, { unit: unitOut(unit) }]
+    return [200, { students, units: units.map((x) => ({ course_id: x.unit_id, title: x.title,
+      students_started: students.filter((s) => s.units[x.unit_id].started).length,
+      answers: students.reduce((n, s) => n + s.units[x.unit_id].answers, 0) })) }]
   })
 
-  // Teacher unit flow
-  on('GET', '/units/:id/teacher', ({ params }) => [200, teacherView(unitFor(params.id, signedIn(), { owner: true }))])
-  on('PUT', '/units/:id/materials/:name', ({ params, body }) => {
-    const unit = unitFor(params.id, signedIn(), { owner: true })
+  // Teacher unit (course) flow
+  const jobView = (job) => job && { job_id: job.job_id, status: job.status, stage: job.stage, message: job.message ?? null,
+    created_at: job.created_at, finished_at: job.finished_at ?? null, error_code: null, report: null, preflight: {} }
+  const teacherView = (unit) => {
+    const content = unit.published ?? null
+    return {
+      course: { course_id: unit.unit_id, title: unit.title, join_code: unit.join_code, created_at: unit.created_at,
+        class_id: unit.class_id, owner_id: state.classes.find((c) => c.class_id === unit.class_id)?.owner_id, unit_order: unit.position, archived_at: unit.archived_at },
+      share_path: `/class.html#${unit.join_code}`,
+      draft: unit.draft && unit.draft.clips && { created_at: unit.draft.created_at, manifest_hash: unit.draft.manifest_hash, version_id: unit.draft.version_id,
+        completeness: unit.draft.completeness, metadata: {}, clips: unit.draft.clips, questions: unit.draft.questions },
+      review: unit.review_events[0] ?? null, review_events: clone(unit.review_events),
+      materials: clone(unit.materials), job: jobView(unit.job),
+      topics: (content?.objectives ?? []).map((o) => ({ objective_id: o.objective_id, label: o.label, excerpts_verified: true, excerpts: [], clips: [], misconceptions: [] })),
+      clips: [], questions: [],
+    }
+  }
+  on('GET', '/teacher/courses/:id', ({ params }) => [200, teacherView(ownUnit(params.id, teacher()))])
+  on('PUT', '/teacher/courses/:id/materials/:name', ({ params, body }) => {
+    const unit = ownUnit(params.id, teacher())
     const name = decodeURIComponent(params.name)
-    if (!/\.(pdf|txt|md)$/i.test(name)) fail(400, 'FILE_TYPE', 'Upload a PDF, .txt or .md file.', 'file')
-    if (unit.materials.length >= 2 && !unit.materials.some((m) => m.name === name)) fail(400, 'FILE_COUNT', 'At most two files per unit.', 'file')
-    if ((body?.size ?? 0) > 18 * 1024 * 1024) fail(413, 'FILE_TOO_LARGE', 'Files can be up to 18 MB.', 'file')
-    unit.materials = [...unit.materials.filter((m) => m.name !== name), { name, size: body?.size ?? 0 }]
-    return [200, { materials: clone(unit.materials) }]
+    const suffix = (name.match(/\.[^.]+$/)?.[0] ?? '').toLowerCase()
+    if (!['.pdf', '.txt', '.md'].includes(suffix)) fail(400, 'file', 'only PDF, .txt and .md files are supported (export slides as PDF)')
+    const size = body?.size ?? 0
+    if (size > 18 * 1024 * 1024) fail(413, 'file', 'files must be at most 18 MB')
+    if (size <= 0) fail(400, 'file', 'the file is empty')
+    if (unit.materials.length >= 2) fail(413, 'file', 'a draft can contain at most two source files', 'UPLOAD_COUNT_LIMIT')
+    const saved = { name: `source_${Math.random().toString(16).slice(2, 18)}${suffix}`, size, uploaded_at: now() }
+    unit.materials.push(saved)
+    return [201, { name: saved.name, size }]
   })
-  on('PUT', '/units/:id/settings', ({ params, body }) => {
-    const u = signedIn()
-    const unit = unitFor(params.id, u, { owner: true })
-    const next = { ...unit.settings, ...body }
-    if (!Number.isInteger(next.topic_cap) || next.topic_cap < 1 || next.topic_cap > TOPIC_CAP_MAX) {
-      fail(400, 'INVALID', `Choose from 1 to ${TOPIC_CAP_MAX} topics.`, 'topic_cap')
-    }
-    if (typeof next.split_instructions !== 'string' || next.split_instructions.length > 1000) fail(400, 'INVALID', 'Keep instructions under 1,000 characters.', 'split_instructions')
-    checkPlan(u, { style: next.style, character: next.character, background: next.background })
-    unit.settings = next
-    return [200, { settings: clone(next), estimate: estimateFor(next.topic_cap) }]
+  on('POST', '/teacher/courses/:id/outline', ({ params, body }) => {
+    const unit = ownUnit(params.id, teacher())
+    const cap = body.topic_cap ?? 4
+    if (!Number.isInteger(cap) || cap < 1 || cap > 10) fail(400, 'topic_cap', 'topic cap must be a whole number from 1 to 10', 'INVALID_TOPIC_CAP')
+    const splitting = body.splitting_instructions ?? ''
+    if (typeof splitting !== 'string' || splitting.length > 1000) fail(400, 'splitting_instructions', 'splitting instructions must be text up to 1000 characters', 'INVALID_SPLITTING_INSTRUCTIONS')
+    if (!unit.materials.length) fail(400, 'materials', 'upload at least one file first')
+    const n = Math.min(cap, settings.outlineSupports)
+    const topics = SAMPLE_OUTLINE_TOPICS.slice(0, n).map((t) => ({ title: t.name, rationale: t.summary }))
+    unit.outline = { outline_id: uuid().replace(/-/g, ''), topic_cap: cap, splitting_instructions: splitting.trim(), topics, materials: unit.materials.length }
+    return [200, { outline_id: unit.outline.outline_id, topics,
+      reason: n < cap ? `The notes supported ${n} topics out of the requested maximum of ${cap}.` : '',
+      estimate: { max_clips: n * 9, approx_seconds: n * 90, approx_usd: Math.round(n * 40) / 100 } }]
   })
-  on('POST', '/units/:id/outline', ({ params }) => {
-    const unit = unitFor(params.id, signedIn(), { owner: true })
-    if (!unit.materials.length) fail(400, 'NO_MATERIALS', 'Upload your notes first.')
-    unit.outline = { status: 'running' }
-    unit.status = 'outlining'
-    if (autoFinish === 'immediate') finishOutline(unit.unit_id)
-    else if (autoFinish) setTimeout(() => finishOutline(unit.unit_id), 1200)
-    return [202, { outline: clone(unit.outline) }]
-  })
-  on('PATCH', '/units/:id/outline', ({ params, body }) => {
-    const u = signedIn()
-    const unit = unitFor(params.id, u, { owner: true })
-    if (unit.outline?.status !== 'ready') fail(409, 'OUTLINE_NOT_READY', 'The outline isn’t ready yet.')
-    for (const t of body.topics ?? []) {
-      const topic = unit.outline.topics.find((x) => x.topic_id === t.topic_id) ?? fail(400, 'INVALID', 'Unknown topic.', 'topics')
-      if (t.name !== undefined) {
-        if (!text(t.name)) fail(400, 'INVALID', 'Topic names can’t be empty.', 'topics')
-        topic.name = text(t.name)
+  on('DELETE', '/teacher/courses/:id/outline', ({ params }) => { ownUnit(params.id, teacher()).outline = null; return [200, { cancelled: true }] })
+  on('POST', '/teacher/courses/:id/generate', ({ params, body }) => {
+    const u = teacher()
+    const unit = ownUnit(params.id, u)
+    if (!unit.outline || body.outline_id !== unit.outline.outline_id) fail(409, 'outline_id', 'review and accept the current outline', 'OUTLINE_REQUIRED')
+    if (unit.outline.materials !== unit.materials.length) fail(409, 'outline_id', 'uploads changed, prepare a new outline', 'OUTLINE_STALE')
+    const n = unit.outline.topics.length
+    for (const [kind, unitKey, topicKey] of [['styles', 'unit_style', 'topic_styles'], ['characters', 'unit_character', 'topic_characters']]) {
+      const picks = body[topicKey] ?? Array(n).fill(null)
+      if (!Array.isArray(picks) || picks.length !== n) fail(400, topicKey, 'send one selection per topic')
+      for (const v of [body[unitKey], ...picks].filter((x) => x != null)) {
+        const item = catalogIds[kind].find((x) => x.id === v) ?? fail(400, topicKey, 'use a catalog ID')
+        if (item.plan === 'premium' && !premiumUser(u)) fail(403, topicKey, 'this choice requires pilot Premium access', 'PREMIUM_REQUIRED')
       }
-      checkPlan(u, { style: t.style, character: t.character, background: t.background })
-      for (const k of ['style', 'character', 'background']) if (t[k] !== undefined) topic[k] = t[k]
     }
-    return [200, { outline: clone(unit.outline) }]
-  })
-  on('POST', '/units/:id/outline/accept', ({ params }) => {
-    const unit = unitFor(params.id, signedIn(), { owner: true })
-    if (unit.outline?.status !== 'ready') fail(409, 'OUTLINE_NOT_READY', 'The outline isn’t ready yet.')
+    if ('topic_backgrounds' in body && (!Array.isArray(body.topic_backgrounds) || body.topic_backgrounds.length !== n
+      || body.topic_backgrounds.some((b) => !BACKGROUNDS.some((x) => x.id === b)))) fail(400, 'topic_backgrounds', 'send one background catalog ID per topic')
+    const titles = body.topic_titles ?? unit.outline.topics.map((t) => t.title)
+    if (!Array.isArray(titles) || titles.length !== n || titles.some((t) => typeof t !== 'string' || !t.trim() || t.trim().length > 120)) {
+      fail(400, 'topic_titles', 'send one title of up to 120 characters per topic')
+    }
     state.paidCalls += 1
-    unit.job = { status: 'running', stage: 'Writing scripts and questions', message: null }
-    unit.status = 'generating'
+    unit.job = { job_id: uuid(), status: 'running', stage: 'Writing scripts and questions', created_at: now(), labels: titles.map((t) => t.trim()),
+      request: clone(body) }
+    unit.outline = null
     if (autoFinish === 'immediate') finishGeneration(unit.unit_id)
     else if (autoFinish) setTimeout(() => finishGeneration(unit.unit_id), 2500)
-    return [202, { job: clone(unit.job) }]
+    return [202, jobView(unit.job)]
   })
-  on('POST', '/units/:id/outline/cancel', ({ params }) => {
-    const unit = unitFor(params.id, signedIn(), { owner: true })
-    unit.outline = null
-    unit.status = unit.published ? 'published' : 'empty'
-    return [200, { outline: null }]
+  on('POST', '/teacher/courses/:id/publish', ({ params, body, headers }) => {
+    const unit = ownUnit(params.id, teacher())
+    if (!text(body.reviewer)) fail(400, 'reviewer', 'enter the name of the person who reviewed this class')
+    if (!body.checks || !['clips', 'questions', 'sources'].every((k) => body.checks[k] === true)) fail(400, 'checks', 'review every clip, question, and source quote before publishing')
+    if (!unit.draft) fail(409, 'draft', 'there is no complete draft to publish')
+    if (String(headers['If-Match'] ?? '').replace(/"/g, '') !== unit.draft.manifest_hash) fail(409, 'review', 'the draft changed after this review page opened; review it again', 'REVIEW_STALE')
+    publish(unit, text(body.reviewer), { checks: body.checks, corrections: text(body.corrections), review_seconds: body.review_seconds ?? null })
+    return [200, teacherView(unit)]
   })
-  on('POST', '/units/:id/publish', ({ params, body, headers }) => {
-    const unit = unitFor(params.id, signedIn(), { owner: true })
-    if (!unit.draft || headers['If-Match'] !== unit.draft.manifest_hash) fail(409, 'REVIEW_STALE', 'This draft changed after you opened it.')
-    if (!body.checks || !['clips', 'questions', 'sources'].every((k) => body.checks[k])) fail(400, 'CHECKS_REQUIRED', 'Tick all three review checks first.', 'checks')
-    if (!text(body.reviewer)) fail(400, 'INVALID', 'Enter your name as reviewer.', 'reviewer')
-    publish(unit, text(body.reviewer), { corrections: text(body.corrections) || null, review_seconds: body.review_seconds ?? null })
-    return [200, { unit: unitOut(unit) }]
-  })
-  on('POST', '/units/:id/reject', ({ params, body, headers }) => {
-    const unit = unitFor(params.id, signedIn(), { owner: true })
-    if (!unit.draft || headers['If-Match'] !== unit.draft.manifest_hash) fail(409, 'REVIEW_STALE', 'This draft changed after you opened it.')
-    if (!text(body.reason)) fail(400, 'INVALID', 'Say why you’re rejecting it.', 'reason')
-    unit.review_events.unshift({ decision: 'rejected', reviewer: text(body.reviewer) || 'Teacher', reason: text(body.reason), decided_at: now() })
+  on('POST', '/teacher/courses/:id/reject', ({ params, body, headers }) => {
+    const unit = ownUnit(params.id, teacher())
+    if (!text(body.reviewer)) fail(400, 'reviewer', 'enter the name of the person who reviewed this class')
+    if (!text(body.reason)) fail(400, 'reason', 'say why the draft is rejected')
+    if (!unit.draft) fail(409, 'draft', 'there is no complete draft to reject')
+    if (String(headers['If-Match'] ?? '').replace(/"/g, '') !== unit.draft.manifest_hash) fail(409, 'review', 'the draft changed after this review page opened; review it again', 'REVIEW_STALE')
+    unit.review_events.unshift({ decision: 'rejected', reviewer: text(body.reviewer), reason: text(body.reason), decided_at: now(), checks: {}, corrections: '' })
     unit.draft = null
     unit.job = null
-    unit.status = unit.published ? 'published' : 'outline_ready'
-    return [200, { unit: unitOut(unit) }]
+    return [200, teacherView(unit)]
   })
-  on('GET', '/catalog', () => [200, catalogFor(signedIn())])
 
-  // Student player
-  const playable = (params) => {
-    const u = signedIn()
-    const unit = unitFor(params.id, u)
-    if (!unit.published) fail(404, 'NOT_FOUND', 'Unit not found.')
-    return [u, unit]
+  // Students
+  const memberUnit = (code, u) => {
+    const unit = state.units.find((x) => x.join_code === code)
+    if (!unit) fail(404, 'code', 'no class with that code')
+    if (unit.archived || u.role !== 'student' || !isMember(unit.class_id, u.user_id)) fail(404, 'course_id', 'no such active unit')
+    if (!unit.published) fail(409, 'course', 'this class is not ready yet; ask your teacher to publish it')
+    return unit
   }
-  on('GET', '/units/:id/play', ({ params }) => {
-    const [u, unit] = playable(params)
+  on('POST', '/classes/join', ({ body }) => {
+    const u = student()
+    const cls = joinClass(u.user_id, text(body.join_code))
+    return [200, { class_id: cls.class_id, name: cls.name, joined: true }]
+  })
+  on('GET', '/classes', () => {
+    const u = student()
+    return [200, { classes: state.members.filter((m) => m.user_id === u.user_id).map((m) => {
+      const c = state.classes.find((x) => x.class_id === m.class_id)
+      return { class_id: c.class_id, name: c.name, created_at: c.created_at, joined_at: m.joined_at }
+    }) }]
+  })
+  on('GET', '/classes/:id', ({ params }) => {
+    const u = student()
+    const cls = state.classes.find((c) => c.class_id === params.id && isMember(c.class_id, u.user_id)) ?? fail(404, 'class_id', 'no such class')
+    return [200, { class_id: cls.class_id, name: cls.name, units: unitsOf(cls.class_id).filter((x) => x.published && !x.archived).map((x) => ({
+      course_id: x.unit_id, title: x.title, unit_order: x.position, player_api_path: `/courses/${x.join_code}`, progress: unitProgress(x, u.user_id) })) }]
+  })
+
+  // Player (account sessions)
+  const session = (unit, u) => {
     const key = `${u.user_id}:${unit.unit_id}`
-    return [200, { unit_id: unit.unit_id, class_id: unit.class_id, title: unit.title, ...clone(unit.published),
-      progress: clone(state.progress[key] ?? {}), update: clone(state.updates[key] ?? null) }]
+    return [key, (state.sessions[key] ??= { session_id: uuid(), created_at: now() })]
+  }
+  on('GET', '/courses/:code', ({ params }) => {
+    const u = signedIn()
+    const unit = memberUnit(params.code, u)
+    const key = `${u.user_id}:${unit.unit_id}`
+    return [200, { title: unit.title, join_code: unit.join_code, version: unit.published.version, version_id: unit.published.version_id,
+      objectives: clone(unit.published.objectives), ...(state.updates[key] ? { version_update: clone(state.updates[key]) } : {}) }]
   })
-  on('POST', '/units/:id/attempts', ({ params, body }) => { const [u, unit] = playable(params); return [200, grade(unit, u.user_id, body)] })
-  on('POST', '/units/:id/progress', ({ params }) => {
-    const [u, unit] = playable(params)
-    return [200, { objectives: clone(state.progress[`${u.user_id}:${unit.unit_id}`] ?? {}) }]
+  on('POST', '/courses/:code/sessions', ({ params }) => {
+    const u = signedIn()
+    const unit = memberUnit(params.code, u)
+    const [, s] = session(unit, u)
+    return [200, { session_id: s.session_id, course_id: unit.unit_id, version: unit.published.version, version_id: unit.published.version_id, created_at: s.created_at }]
   })
-  on('POST', '/units/:id/restart', ({ params, body }) => {
-    const [u, unit] = playable(params)
-    const mine = (state.progress[`${u.user_id}:${unit.unit_id}`] ??= {})
-    const prev = mine[body.objective_id]?.revision ?? 0
-    mine[body.objective_id] = { revision: prev + 1, remediation_state: {} }
-    return [200, { revision: prev + 1 }]
+  on('POST', '/courses/:code/progress', ({ params }) => {
+    const u = signedIn()
+    const unit = memberUnit(params.code, u)
+    const [key, s] = session(unit, u)
+    return [200, { session_id: s.session_id, version: unit.published.version, version_id: unit.published.version_id,
+      answers: [], ...(state.updates[key] ? { version_update: clone(state.updates[key]) } : {}), objectives: clone(state.progress[key] ?? {}) }]
   })
-  on('POST', '/units/:id/update/seen', ({ params }) => {
-    const [u, unit] = playable(params)
-    delete state.updates[`${u.user_id}:${unit.unit_id}`]
-    return [200, { update: null }]
+  on('POST', '/courses/:code/attempts', ({ params, body }) => {
+    const u = signedIn()
+    const unit = memberUnit(params.code, u)
+    const [key, s] = session(unit, u)
+    if (body.session_id !== s.session_id) fail(401, 'session_token', 'this student session is invalid; rejoin the class')
+    if (body.version !== unit.published.version || body.version_id !== unit.published.version_id) {
+      fail(409, 'course_version', 'this unit was updated', 'STATE_CONFLICT', { snapshot: { session_id: s.session_id, objective_id: String(body.objective_id ?? ''),
+        version: unit.published.version, version_id: unit.published.version_id, ...clone(state.progress[key]?.[body.objective_id] ?? { revision: 0, remediation_state: {} }) } })
+    }
+    return [200, grade(unit, key, body)]
+  })
+  on('POST', '/courses/:code/restart', ({ params, body }) => {
+    const u = signedIn()
+    const unit = memberUnit(params.code, u)
+    const [key] = session(unit, u)
+    if (!unit.published.objectives.some((o) => o.objective_id === body.objective_id)) fail(400, 'objective_id', 'unknown objective in this class')
+    const mine = (state.progress[key] ??= {})
+    const revision = (mine[body.objective_id]?.revision ?? 0) + 1
+    mine[body.objective_id] = { revision, remediation_state: {} }
+    return [200, { objective_id: body.objective_id, revision, remediation_state: {} }]
+  })
+  on('POST', '/courses/:code/views', ({ params, body }) => {
+    const u = signedIn()
+    const unit = memberUnit(params.code, u)
+    const [key] = session(unit, u)
+    if (body.version_id !== unit.published.version_id) fail(409, 'course_version', 'this unit was updated', 'STATE_CONFLICT')
+    const views = (state.views[key] ??= [])
+    if (!views.includes(body.clip_id)) views.push(body.clip_id)
+    return [200, { viewed: true }]
   })
 
   // Feedback, waitlist, testimonials
+  const email = (v) => {
+    const e = text(v).toLowerCase()
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) fail(400, 'email', 'email must be a valid address')
+    return e
+  }
   on('POST', '/feedback', ({ body }) => {
-    if (!Number.isInteger(body.rating) || body.rating < 1 || body.rating > 5) fail(400, 'INVALID', 'Pick a rating from 1 to 5.', 'rating')
-    const t = text(body.text)
-    if (!t) fail(400, 'INVALID', 'Tell us what you think.', 'text')
-    if (t.length > 2000) fail(400, 'INVALID', 'Keep it under 2,000 characters.', 'text')
-    const email = text(body.email)
-    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'INVALID', 'That email doesn’t look right.', 'email')
-    state.feedback.unshift({ feedback_id: id('fb'), rating: body.rating, text: t, email: email || null, page: text(body.page) || null, created_at: now() })
-    return [201, { status: 'received' }]
+    if (!Number.isInteger(body.rating) || body.rating < 1 || body.rating > 5) fail(400, 'rating', 'rating must be a whole number from 1 to 5')
+    if (typeof body.text !== 'string' || !body.text.trim() || body.text.length > 2000) fail(400, 'text', 'feedback text is required and must be at most 2000 characters')
+    const given = body.email != null ? email(body.email) : null
+    state.feedback.unshift({ feedback_id: state.feedback.length + 1, rating: body.rating, text: body.text.trim(),
+      email: given ?? current()?.email ?? null, user_id: current()?.user_id ?? null, submitted_at: now() })
+    return [201, { accepted: true, feedback_id: state.feedback.length }]
   })
-  on('GET', '/admin/feedback', ({ query }) => {
-    admin()
-    const rating = Number(query.get('rating')) || null
-    const since = query.get('since')
-    return [200, { items: state.feedback.filter((f) => (!rating || f.rating === rating) && (!since || f.created_at >= since)) }]
+  on('GET', '/feedback/admin', ({ headers, query }) => {
+    requireAdmin(headers)
+    const rating = query.get('rating') ? Number(query.get('rating')) : null
+    const from = query.get('date_from')
+    return [200, { feedback: state.feedback.filter((f) => (!rating || f.rating === rating) && (!from || f.submitted_at.slice(0, 10) >= from)) }]
   })
   on('POST', '/waitlist', ({ body }) => {
-    const email = text(body.email).toLowerCase()
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'INVALID', 'Enter a valid email.', 'email')
-    if (!['teacher', 'student', 'other'].includes(body.role)) fail(400, 'INVALID', 'Choose a role.', 'role')
-    if (!state.waitlist.some((w) => w.email === email)) state.waitlist.unshift({ email, role: body.role, school: text(body.school) || null, created_at: now() })
-    return [201, { status: 'joined' }]
+    const e = email(body.email)
+    if (!['teacher', 'student'].includes(body.role)) fail(400, 'role', 'role must be teacher or student')
+    if (body.school != null && (typeof body.school !== 'string' || body.school.length > 150)) fail(400, 'school', 'school must be text of at most 150 characters')
+    state.waitlist.unshift({ email: e, role: body.role, school: text(body.school) || null, created_at: now() })
+    return [201, { accepted: true }]
   })
-  on('GET', '/admin/waitlist', () => { admin(); return [200, { items: clone(state.waitlist) }] })
+  on('GET', '/waitlist/admin', ({ headers }) => { requireAdmin(headers); return [200, { waitlist: clone(state.waitlist) }] })
   on('GET', '/testimonials', () => [200, {
-    testimonials: state.testimonials.filter((t) => t.permission_date).map(({ quote, name, role }) => ({ quote, name, role })),
-    pilot_results: clone(state.pilot_results) }])
+    testimonials: state.testimonials.filter((t) => t.permission_date && t.published !== false)
+      .map(({ name, role, quote, permission_date }, i) => ({ testimonial_id: i + 1, name, role, quote, permission_date })),
+    // Not sent by the backend yet; the testimonials section shows pilot results only when this is present.
+    ...(state.pilot_results ? { pilot_results: clone(state.pilot_results) } : {}) }])
 
   async function handle({ method, path, headers = {}, body }) {
     if (latency) await new Promise((r) => setTimeout(r, latency))
@@ -606,8 +633,9 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
       if (!m) continue
       try {
         const isPublic = PUBLIC.has(`${method} ${route.pattern}`)
-        if (method !== 'GET' && !isPublic && state.session && headers['X-CSRF-Token'] !== state.session.csrf) {
-          fail(403, 'CSRF', 'Your session expired. Reload the page.')
+        if (method !== 'GET' && !isPublic && current() && headers['X-CSRF-Token'] !== state.session.csrf
+          && !['/feedback', '/waitlist'].includes(route.pattern)) {
+          fail(403, 'csrf_token', 'refresh the page before making this change', 'CSRF_INVALID')
         }
         const [status, data] = route.handler({ params: m.groups ?? {}, body: body ?? {}, headers, query: new URLSearchParams(search) })
         save()
@@ -615,16 +643,24 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
       } catch (err) {
         if (!(err instanceof Fail)) throw err
         save()
-        return { status: err.status, data: { error: { code: err.code, message: err.message, field: err.field, ...err.extra } } }
+        return { status: err.status, data: { error: { field: err.field, message: err.message, ...(err.code ? { code: err.code } : {}), ...err.details } } }
       }
     }
-    return { status: 404, data: { error: { code: 'NO_ROUTE', message: `No endpoint at ${method} ${pathname}` } } }
+    return { status: 404, data: { error: { field: 'path', message: `no endpoint at ${method} ${pathname}` } } }
   }
 
   return {
     handle, outbox, addUser, addClass, addPublishedUnit, joinClass: (userId, code) => joinClass(userId, code),
-    addUnit(classId, title, { materials = [] } = {}) { const u = newUnit(classId, title); u.materials = materials; save(); return u },
-    finishOutline, finishGeneration, republishUnit,
+    addUnit(classId, title, { materials = [] } = {}) {
+      const u = newUnit(classId, title)
+      u.materials = materials.map((m) => ({ uploaded_at: now(), ...m }))
+      save()
+      return u
+    },
+    finishGeneration, republishUnit,
+    // The backend remembers a trusted device with a cookie; here one browser trusts listed users.
+    trustDevice(userId) { if (!state.trusted.includes(userId)) state.trusted.push(userId); save() },
+    setOutlineSupports(n) { settings.outlineSupports = n },
     signInAs(userId) { const user = state.users.find((u) => u.user_id === userId); startSession(user); save() },
     reset() { state = emptyState(); outbox.length = 0; save() },
     get state() { return state },

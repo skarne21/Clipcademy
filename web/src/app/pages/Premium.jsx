@@ -62,7 +62,6 @@ export function Premium() {
               <Field as="select" label="I am a" value={role} onChange={(e) => setRole(e.target.value)} error={errors.role}>
                 <option value="teacher">Teacher</option>
                 <option value="student">Student</option>
-                <option value="other">Other</option>
               </Field>
               <Field label="School or department (optional)" value={school} maxLength={120} onChange={(e) => setSchool(e.target.value)} />
             </div>

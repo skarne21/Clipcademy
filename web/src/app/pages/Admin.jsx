@@ -1,16 +1,42 @@
 // US-79/US-80: admin view of feedback (filter by rating) and the Premium waitlist. Text is shown as text, never HTML.
-import { useState } from 'react'
+// The backend guards these lists with the server's admin token (CLIPCADEMY_ADMIN_TOKEN), not an admin account, so the
+// page asks for the token and keeps it for this browser.
+import { useEffect, useState } from 'react'
 import { useApi } from '../auth.jsx'
-import { Alert, Card, EmptyState, Field, Spinner, useLoad } from '../components/ui.jsx'
+import { Alert, Button, Card, EmptyState, Field, Spinner, useLoad } from '../components/ui.jsx'
 import { when } from '../format.js'
 
+function TokenForm({ onSave, rejected }) {
+  const [token, setToken] = useState('')
+  return (
+    <div className="page-narrow">
+      <h1>Admin</h1>
+      {rejected && <Alert>Admins only. That admin token wasn’t accepted.</Alert>}
+      <form className="stack" onSubmit={(e) => { e.preventDefault(); onSave(token.trim()) }}>
+        <Field label="Admin token" type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)}
+          hint="The server’s CLIPCADEMY_ADMIN_TOKEN. Kept in this browser only." />
+        <Button type="submit" disabled={!token.trim()}>Open admin</Button>
+      </form>
+    </div>
+  )
+}
+
 export function Admin() {
+  const api = useApi()
+  const [hasToken, setHasToken] = useState(() => api.hasAdminToken())
+  const [rejected, setRejected] = useState(false)
+  if (!hasToken) return <TokenForm rejected={rejected} onSave={(t) => { api.setAdminToken(t); setRejected(false); setHasToken(true) }} />
+  return <AdminLists onDenied={() => { api.setAdminToken(null); setRejected(true); setHasToken(false) }} />
+}
+
+function AdminLists({ onDenied }) {
   const api = useApi()
   const [rating, setRating] = useState('')
   const feedback = useLoad(() => api.adminFeedback({ rating }), [api, rating])
   const waitlist = useLoad(() => api.adminWaitlist(), [api])
-  const denied = feedback.error?.status === 403 || waitlist.error?.status === 403
-  if (denied) return <div className="page-narrow"><h1>Admin</h1><Alert>Admins only.</Alert></div>
+  const denied = [401, 403].includes(feedback.error?.status) || [401, 403].includes(waitlist.error?.status)
+  useEffect(() => { if (denied) onDenied() }, [denied, onDenied])
+  if (denied) return null
   return (
     <div className="container page">
       <h1>Admin</h1>

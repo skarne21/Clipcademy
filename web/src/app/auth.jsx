@@ -1,23 +1,10 @@
-// Who is signed in (US-62 to US-64). The server session cookie is the truth; this only mirrors GET /auth/me.
+// Who is signed in (US-62 to US-64). The server session cookie is the truth; this only mirrors GET /accounts/me.
+// The server remembers a trusted device with its own cookie, so the browser keeps no device ID.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import { Spinner } from './components/ui.jsx'
 
 const AuthContext = createContext(null)
-
-// US-63: a random ID per browser so the server can remember this device for 30 days.
-export function deviceId() {
-  try {
-    let id = localStorage.getItem('clipcademy-device')
-    if (!id) {
-      id = crypto.randomUUID()
-      localStorage.setItem('clipcademy-device', id)
-    }
-    return id
-  } catch {
-    return 'no-storage'
-  }
-}
 
 export function AuthProvider({ api, children }) {
   const [user, setUserState] = useState(undefined) // undefined while loading, null when signed out

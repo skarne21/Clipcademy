@@ -65,7 +65,7 @@ export function StudentDashboard() {
             <li key={c.class_id}>
               <Link to={`/student/classes/${c.class_id}`} className="card card-link">
                 <h2 className="card-title">{c.name}</h2>
-                <p className="muted" style={{ margin: '8px 0 0' }}>{c.teacher_name} · {plural(c.unit_count, 'unit')}</p>
+                <p className="muted" style={{ margin: '8px 0 0' }}>{[c.teacher_name, plural(c.unit_count, 'unit')].filter(Boolean).join(' · ')}</p>
               </Link>
             </li>
           ))}

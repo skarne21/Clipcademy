@@ -59,11 +59,11 @@ describe('outline review (US-73)', () => {
     const { server, teacher, unit, path } = world()
     const { user } = setup({ path, server, signIn: teacher.user_id })
     const outline = await propose(user)
-    expect(within(outline).getByText('Your notes only support 4 distinct topics; you asked for up to 6.')).toBeInTheDocument()
+    expect(within(outline).getByText('The notes supported 4 topics out of the requested maximum of 6.')).toBeInTheDocument()
     expect(within(outline).getAllByLabelText(/^Topic \d name$/)).toHaveLength(4)
     expect(within(outline).getByText('Clip and voice generation starts only after you accept.')).toBeInTheDocument()
     expect(within(outline).getByText(/4 topics: about 30 clips/)).toBeInTheDocument()
-    expect(unitIn(server, unit).settings.split_instructions).toBe('one per lecture')
+    expect(unitIn(server, unit).outline).toMatchObject({ topic_cap: 6, splitting_instructions: 'one per lecture' })
     expect(server.state.paidCalls).toBe(0)
   })
 
@@ -77,7 +77,7 @@ describe('outline review (US-73)', () => {
     await user.click(within(outline).getByRole('button', { name: 'Accept and make clips' }))
     expect(await screen.findByRole('heading', { name: 'Review the draft' })).toBeInTheDocument()
     expect(server.state.paidCalls).toBe(1)
-    expect(unitIn(server, unit).outline.topics[0].name).toBe('Unzipping DNA')
+    expect(unitIn(server, unit).job.request.topic_titles[0]).toBe('Unzipping DNA')
   })
 
   it('re-runs the outline with changed instructions', async () => {
@@ -90,7 +90,7 @@ describe('outline review (US-73)', () => {
     await user.click(screen.getByRole('button', { name: 'Re-run outline' }))
     const again = await screen.findByRole('region', { name: 'Proposed topics' })
     await within(again).findByLabelText('Topic 3 name')
-    expect(unitIn(server, unit).outline).toMatchObject({ requested_cap: 3, split_instructions: 'group by chapter' })
+    expect(unitIn(server, unit).outline).toMatchObject({ topic_cap: 3, splitting_instructions: 'group by chapter' })
     expect(server.state.paidCalls).toBe(0)
   })
 
@@ -105,7 +105,8 @@ describe('outline review (US-73)', () => {
   })
 
   it('says it is reading the notes while the outline runs', async () => {
-    const server = createMockServer({ persist: false, latency: 0 })
+    // The backend answers the outline request in one call, so the spinner shows while that request is open.
+    const server = createMockServer({ persist: false, latency: 150 })
     const teacher = server.addUser({ email: 't@virginia.edu', display_name: 'T', role: 'teacher' })
     const unit = server.addUnit(server.addClass(teacher.user_id, 'C').class_id, 'U', { materials: [{ name: 'n.pdf', size: 1 }] })
     const { user } = setup({ path: `/teacher/units/${unit.unit_id}`, server, signIn: teacher.user_id })
@@ -120,12 +121,13 @@ describe('style, character and background pickers (US-74 to US-76)', () => {
     setup({ path, server, signIn: teacher.user_id })
     const style = await screen.findByLabelText('Style')
     expect(within(style).getByRole('option', { name: 'Stick figure' })).toBeEnabled()
-    expect(within(style).getByRole('option', { name: 'Stick figure + whiteboard (Premium)' })).toBeDisabled()
+    expect(within(style).getByRole('option', { name: 'Whiteboard drawing (Premium)' })).toBeDisabled()
     const character = screen.getByLabelText('Character')
     expect(within(character).getAllByRole('option').filter((o) => !o.disabled).map((o) => o.textContent))
       .toEqual(['Nerd', 'Strict teacher', 'Chill older brother'])
+    // Every background is free on the backend's catalog.
     const background = screen.getByLabelText('Background')
-    expect(within(background).getByRole('option', { name: 'Lab bench (Premium)' })).toBeDisabled()
+    expect(within(background).getAllByRole('option').every((o) => !o.disabled)).toBe(true)
     expect(screen.getByRole('link', { name: 'See Premium' })).toHaveAttribute('href', '/premium')
   })
 
@@ -133,7 +135,7 @@ describe('style, character and background pickers (US-74 to US-76)', () => {
     const { server, teacher, path } = world({ plan: 'premium' })
     setup({ path, server, signIn: teacher.user_id })
     const style = await screen.findByLabelText('Style')
-    expect(within(style).getByRole('option', { name: 'Stick figure + whiteboard' })).toBeEnabled()
+    expect(within(style).getByRole('option', { name: 'Whiteboard drawing' })).toBeEnabled()
   })
 
   it('saves unit defaults and per-topic overrides', async () => {
@@ -148,13 +150,11 @@ describe('style, character and background pickers (US-74 to US-76)', () => {
     expect(within(topic2Character).getByRole('option', { name: 'Same as unit (Detective)' })).toBeInTheDocument()
     await user.selectOptions(topic2Character, 'jock')
     await user.selectOptions(within(outline).getByLabelText('Style for topic 1'), 'props')
-    await user.selectOptions(within(outline).getByLabelText('Background for topic 1'), 'lab')
+    await user.selectOptions(within(outline).getByLabelText('Background for topic 1'), 'skyline')
     await user.click(within(outline).getByRole('button', { name: 'Accept and make clips' }))
     await screen.findByRole('heading', { name: 'Review the draft' })
-    const saved = unitIn(server, unit)
-    expect(saved.settings).toMatchObject({ style: 'whiteboard', character: 'detective' })
-    expect(saved.outline.topics[0]).toMatchObject({ style: 'props', background: 'lab', character: null })
-    expect(saved.outline.topics[1]).toMatchObject({ character: 'jock', style: null })
+    expect(unitIn(server, unit).job.request).toMatchObject({ unit_style: 'whiteboard', unit_character: 'detective',
+      topic_styles: ['props', null], topic_characters: [null, 'jock'], topic_backgrounds: ['skyline', 'meadow'] })
   })
 })
 
@@ -190,7 +190,7 @@ describe('draft review (US-68 review flow)', () => {
     expect(publish).toBeEnabled()
     await user.click(publish)
     expect(await screen.findByText('Published · version 1')).toBeInTheDocument()
-    expect(unitIn(server, unit).status).toBe('published')
+    expect(unitIn(server, unit).published.version).toBe(1)
     expect(screen.getByRole('region', { name: 'Review history' })).toHaveTextContent('Approved (version 1) by Dr. Rivera')
     // UX review: once published, the edit steps are tucked away so the page doesn't read as unfinished work.
     const update = screen.getByText('Update this unit').closest('details')
@@ -208,13 +208,15 @@ describe('draft review (US-68 review flow)', () => {
     await user.click(within(review).getByRole('button', { name: 'Publish to students' }))
     expect(await within(review).findByRole('alert')).toHaveTextContent('This draft changed after you opened it. Reload and review the new draft.')
     await user.click(within(review).getByRole('button', { name: 'Reload the draft' }))
-    expect(unitIn(server, unit).status).toBe('in_review')
+    expect(await screen.findByRole('region', { name: 'Review the draft' })).toBeInTheDocument()
+    expect(unitIn(server, unit).published).toBeNull()
   })
 
   it('rejects a draft with a reason and keeps students on the published version', async () => {
     const { server, teacher, unit, path } = world()
     const { user } = setup({ path, server, signIn: teacher.user_id })
     const review = await toDraft(user)
+    await user.type(within(review).getByLabelText('Reviewer name'), 'Dr. Rivera')
     await user.click(within(review).getByRole('button', { name: 'Reject draft' }))
     expect(within(review).getByLabelText('Why reject it?')).toHaveAccessibleDescription('Say why you’re rejecting it.')
     await user.type(within(review).getByLabelText('Why reject it?'), 'Topic 2 is wrong')

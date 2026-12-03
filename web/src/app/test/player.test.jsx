@@ -122,13 +122,17 @@ describe('teacher updates (US-71)', () => {
     const { server, student, unit, path } = open()
     server.state.progress[`${student.user_id}:${unit.unit_id}`] = { obj_direction: { revision: 1, remediation_state: { objective_status: 'in_progress', expected_question_id: 'dir_q2', satisfied_question_ids: ['dir_q1'], asked_retry_ids: [], remediation_count: 0 } } }
     server.republishUnit(unit.unit_id, (c) => { c.objectives[0].questions[1].prompt = 'What stops the strands rejoining?'; return c })
-    const { user } = setup({ path, server, signIn: student.user_id })
+    const { user, unmount } = setup({ path, server, signIn: student.user_id })
     const notice = await screen.findByRole('region', { name: 'Your teacher updated this unit' })
     expect(notice).toHaveTextContent('1 changed question')
     await user.click(within(notice).getByRole('button', { name: 'Got it' }))
     expect(screen.queryByRole('region', { name: 'Your teacher updated this unit' })).not.toBeInTheDocument()
-    expect(server.state.updates[`${student.user_id}:${unit.unit_id}`]).toBeUndefined()
     expect(screen.getByRole('button', { name: /Which way new DNA grows/ })).toHaveTextContent('In progress')
+    // The backend keeps sending the update; this browser remembers it was dismissed.
+    unmount()
+    setup({ path, server, signIn: student.user_id })
+    await screen.findByRole('button', { name: /Which way new DNA grows/ })
+    expect(screen.queryByRole('region', { name: 'Your teacher updated this unit' })).not.toBeInTheDocument()
   })
 
   it('reloads cleanly when the unit changes mid-question', async () => {

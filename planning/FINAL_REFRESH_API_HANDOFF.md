@@ -57,3 +57,35 @@ Run `python -m unittest learning.test_refresh_integration -v` for the offline-pr
 localhost. This checks the shared password is disabled, account restoration, class joining, private drafts,
 publication, byte-range media, clip completion, and progress after reapproval. Run
 `node --test web/test-vite-proxy.mjs` to check that Vite forwards the refresh API paths during development.
+
+## React app wiring and gaps (Member B, 2 December 2026)
+
+The React app (`/app.html`) now calls the endpoints above through `web/src/app/api/client.js`. The client adapts
+responses for the screens, so the screens didn't need to know the backend's names. `web/src/app/api/mock.js`
+implements the same paths, bodies, status codes and error messages, so the 151 Vitest tests exercise the client's
+translation. `web/e2e/react-app.mjs` passes against the real server:
+
+    (cd web && npm run build) && python3 learning/e2e_server.py      # real server, offline providers, local email
+    APP=http://localhost:8766 MAIL_DIR=<printed folder> node web/e2e/react-app.mjs
+
+Backend change made by B: `account_mail.py` verify and reset links now open `/app.html#/verify?token=…` and
+`/app.html#/reset?token=…` (test-first in `test_account_mail.py`).
+
+What the app needs from the backend and doesn't get yet. Each row is worked around in the client today:
+
+| Gap | Client today | Ask |
+|---|---|---|
+| Resend a verification email | Calls `POST /accounts/verify/resend {email}` (404 today, error ignored) | Add it; answer `202` whether or not the account exists |
+| Rename a class | Calls `PATCH /teacher/classes/{id} {name}` (404 today) | Add it |
+| Walkthrough seen | Kept in this browser's localStorage; also calls `POST /accounts/me/tours {tour}` (404 today) | Store `tours_seen` on the account and return it from `GET /accounts/me` |
+| Unconfirmed email at sign-in | `401 SIGNIN_FAILED` is the same as a wrong password, so the sign-in error always adds "Just signed up? Confirm your email first." plus a resend button | Optional: a distinct code only after the password matches |
+| Teacher name and topic total on a student's class | Fetches each unit's player response to count topics; teacher name is hidden | Add `teacher_name` to `GET /classes/{id}` and `objectives_total` to each unit's `progress` |
+| Topic total in the teacher's class report | Fetches `GET /teacher/courses/{id}` per unit | Add `objectives_total` per unit in `GET /teacher/classes/{id}/progress` |
+| Unit status in a class's unit list | The list only says approved or not, so it shows "Published" or "Not published"; the unit page has the full status | Optional: add `status` per unit |
+| Pending outline after a reload | The outline and the teacher's renames and per-topic picks are kept in localStorage until accepted | Return the open outline (ID, topics, reason) from `GET /teacher/courses/{id}` |
+| Unit cap, instructions and look defaults | Kept in localStorage per unit and sent with the outline and generate requests | Optional: store them on the course |
+| Dismiss a `version_update` notice | Hidden per version in localStorage | Add a dismiss call, or stop sending it after the student's next attempt |
+| Original upload file names | Kept in localStorage (the server saves `source_<hex>.ext`) | Return the original name with each material |
+| Delete account | No password check on the server, so the dialog asks the user to type their email | Optional: require the password in the `DELETE /accounts/me` body |
+| Un-archive a unit | Archiving is `DELETE`, so the app asks for confirmation and says it can't be undone | Add a restore if teachers need it |
+| Roster email | `GET /teacher/classes/{id}/members` has no email; the roster shows names only | Add `email` if teachers need to tell students apart |

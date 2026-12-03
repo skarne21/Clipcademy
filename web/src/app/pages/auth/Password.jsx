@@ -72,7 +72,7 @@ export function ResetPassword() {
     <div className="page-narrow">
       <h1>Choose a new password</h1>
       <p className="muted">Changing it signs you out everywhere else.</p>
-      <Alert action={error?.code === 'TOKEN_INVALID' && <Link to="/forgot">Get a new link</Link>}>{tokenProblem && error.message}</Alert>
+      <Alert action={tokenProblem && <Link to="/forgot">Get a new link</Link>}>{tokenProblem && error.message}</Alert>
       <form className="stack" onSubmit={submit} noValidate>
         <Field label="New password" type="password" autoComplete="new-password" hint="At least 10 characters."
           value={password} onChange={(e) => setPassword(e.target.value)} error={error?.field === 'password' ? error.message : null} />

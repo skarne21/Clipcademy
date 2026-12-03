@@ -16,6 +16,10 @@ export function takePendingJoin() {
   }
 }
 
+export function peekPendingJoin() {
+  try { return sessionStorage.getItem(PENDING) } catch { return null }
+}
+
 export function JoinPage() {
   const { code } = useParams()
   const { api, user } = useAuth()
@@ -27,7 +31,7 @@ export function JoinPage() {
     if (!user || user.role !== 'student' || started.current) return
     started.current = true
     api.joinClass({ code })
-      .then(({ class: cls }) => navigate(`/student/classes/${cls.class_id}`, { replace: true }))
+      .then(({ class: cls }) => { takePendingJoin(); navigate(`/student/classes/${cls.class_id}`, { replace: true }) })
       .catch(setError)
   }, [api, code, navigate, user])
 

@@ -7,6 +7,7 @@ export const shareLink = (code) => `${location.origin}/app.html#/join/${code}`
 // Teacher-facing names for a unit's status (US-68).
 export const UNIT_STATUS = {
   empty: ['Needs notes', 'neutral'],
+  draft: ['Not published', 'neutral'],
   outlining: ['Proposing topics', 'accent'],
   outline_ready: ['Outline ready', 'warn'],
   generating: ['Making clips', 'accent'],

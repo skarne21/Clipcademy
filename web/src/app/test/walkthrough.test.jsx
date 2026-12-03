@@ -13,6 +13,9 @@ function newUser(role) {
   return { server, user, calls }
 }
 
+// The backend has no field for this yet, so the client remembers a seen tour in this browser.
+const seen = (u) => JSON.parse(localStorage.getItem(`clipcademy-tours-${u.user_id}`) ?? 'null')
+
 async function next(user, times = 1) {
   for (let i = 0; i < times; i++) await user.click(screen.getByRole('button', { name: 'Next' }))
 }
@@ -24,7 +27,7 @@ describe('first sign-in welcome', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Welcome to ClipCademy' })
     await first.user.click(within(dialog).getByRole('button', { name: 'Skip for now' }))
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    expect(server.state.users[0].tours_seen).toEqual(['teacher'])
+    expect(seen(teacher)).toEqual(['teacher'])
     first.unmount()
     setup({ path: '/teacher', server, signIn: teacher.user_id })
     await screen.findByRole('heading', { level: 1, name: 'Your classes' })
@@ -41,7 +44,7 @@ describe('first sign-in welcome', () => {
     await user.type(await screen.findByLabelText('UVA email'), 'next@virginia.edu')
     await user.type(screen.getByLabelText('Password'), 'correct horse')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
-    await user.type(await screen.findByLabelText('Code from your email'), server.outbox.at(-1).code)
+    await user.type(await screen.findByLabelText('Code from your email'), server.outbox.at(-1).token)
     await user.click(screen.getByRole('button', { name: 'Confirm' }))
     expect(await screen.findByRole('dialog', { name: 'Welcome to ClipCademy' })).toHaveTextContent('one-minute tour')
   })
@@ -99,8 +102,8 @@ describe('teacher tour', () => {
     expect(screen.getByRole('heading', { name: 'Share one code' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Continue to the student side' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Student walkthrough' })).toBeInTheDocument()
-    expect(calls.slice(before)).toEqual(['POST /auth/me/tours'])
-    expect(server.state.users[0].tours_seen).toContain('teacher')
+    expect(calls.slice(before)).toEqual(['POST /accounts/me/tours'])
+    expect(seen(server.state.users[0])).toContain('teacher')
   })
 })
 
@@ -130,8 +133,8 @@ describe('student tour', () => {
     expect(screen.getByRole('heading', { name: 'Reviews come back when they’re due' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Finish' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Your classes' })).toBeInTheDocument()
-    expect(calls.slice(before)).toEqual(['POST /auth/me/tours', 'GET /classes'])
-    expect(server.state.users[0].tours_seen).toEqual(['student'])
+    expect(calls.slice(before)).toEqual(['POST /accounts/me/tours', 'GET /classes'])
+    expect(seen(student)).toEqual(['student'])
   })
 
   it('can be skipped from inside the tour', async () => {
@@ -139,7 +142,7 @@ describe('student tour', () => {
     const { user } = setup({ path: '/tour/student', server, signIn: student.user_id })
     await user.click(await screen.findByRole('button', { name: 'Skip tour' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Your classes' })).toBeInTheDocument()
-    expect(server.state.users[0].tours_seen).toEqual(['student'])
+    expect(seen(student)).toEqual(['student'])
   })
 })
 

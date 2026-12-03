@@ -48,9 +48,10 @@ def from_environment(env=None):
         if purpose == 'signin':
             subject, body = 'Your ClipCademy sign-in code', f'Your sign-in code is {token}.'
         else:
-            path = {'verify': 'verify', 'reset': 'reset-password'}[purpose]
+            # The React app's routes (web/src/app/App.jsx): /app.html#/verify and /app.html#/reset.
+            path = {'verify': 'verify', 'reset': 'reset'}[purpose]
             subject = {'verify': 'Verify your ClipCademy email', 'reset': 'Reset your ClipCademy password'}[purpose]
-            link = f'https://{origin.netloc}/{path}#token={quote(token, safe="")}'
+            link = f'https://{origin.netloc}/app.html#/{path}?token={quote(token, safe="")}'
             body = f'Open this link to continue:\n{link}'
         message = EmailMessage()
         message['From'], message['To'], message['Subject'] = sender, email, subject

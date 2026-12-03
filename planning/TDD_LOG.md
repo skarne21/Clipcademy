@@ -441,3 +441,15 @@ testimonial is seeded; records require an admin-provided permission date and rem
   biology clips. The same test failed on a clean snapshot of the pre-refresh branch tip, with
   the same 35 missing fingerprint matches.
 
+
+## Final refresh: React app rewired to Member A's backend (Member B)
+
+Member A's backend landed with different paths and shapes from the B contract draft, so every React API call
+returned 404. The fix keeps the screens' API method names and moves the translation into `client.js`. The mock now
+speaks the backend's wire format, so screen tests go through the same translation the real server does.
+
+| Step | Red | Green | What the tests caught |
+|---|---|---|---|
+| `account_mail.py` links to the React routes | `test_account_mail` expected `/app.html#/verify?token=…`, got the old page | 320 backend tests pass | — |
+| Client adapter and backend-format mock | 49 of 146 Vitest tests failed after the swap | 151 pass (34 in `api.test.js` pin paths, bodies and translated errors) | Verify no longer signs in (the screen now says "Email confirmed" and links to sign in); reject needs a reviewer name; the backend has no Premium backgrounds; the delete dialog was asking for a password the server never checked, so it now asks for the email |
+| e2e on the real server | Failed on "In progress" after a reload, and on two expected 401/404 responses that Chrome logs as console errors | Passes on the real server (`learning/e2e_server.py`) and on the mock | The offline pipeline's one-question topic completes on the first answer; the e2e now checks failed responses by path and allows only the known ones |

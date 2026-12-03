@@ -17,7 +17,7 @@ export function StudentClass() {
         <div>
           <p className="eyebrow">Class</p>
           <h1>{cls.name}</h1>
-          <p className="muted" style={{ margin: 0 }}>{cls.teacher_name}</p>
+          {cls.teacher_name && <p className="muted" style={{ margin: 0 }}>{cls.teacher_name}</p>}
         </div>
       </div>
       {units.length === 0 ? <EmptyState title="Nothing published yet">Your teacher hasn’t published a unit. Check back soon.</EmptyState> : (

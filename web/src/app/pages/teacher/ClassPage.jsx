@@ -72,6 +72,7 @@ function Units({ classId, units, reload }) {
   const [title, setTitle] = useState('')
   const [error, setError] = useState(null)
   const [renaming, setRenaming] = useState(null)
+  const [archiving, setArchiving] = useState(null)
   const act = (fn) => async (...args) => {
     try { await fn(...args); await reload() } catch (err) { toast(err.message, { tone: 'error' }) }
   }
@@ -87,12 +88,15 @@ function Units({ classId, units, reload }) {
       setError(err.message)
     }
   }
-  const move = act(async (i, delta) => {
-    const ids = units.map((u) => u.unit_id)
+  // The backend orders active units only, and an archived unit can't be brought back.
+  const active = units.filter((u) => !u.archived)
+  const move = act(async (unit, delta) => {
+    const ids = active.map((u) => u.unit_id)
+    const i = ids.indexOf(unit.unit_id)
     ;[ids[i], ids[i + delta]] = [ids[i + delta], ids[i]]
     await api.reorderUnits(classId, ids)
   })
-  const archive = act((unit) => api.updateUnit(unit.unit_id, { archived: !unit.archived }))
+  const archive = act(async (unit) => { setArchiving(null); await api.updateUnit(classId, unit.unit_id, { archived: true }) })
   return (
     <section className="card" aria-labelledby="units-heading">
       <div className="card-head"><h2 id="units-heading" className="card-title">Units</h2></div>
@@ -109,12 +113,12 @@ function Units({ classId, units, reload }) {
                   {u.archived && <Badge>Archived</Badge>}
                 </div>
                 <div className="row" style={{ gap: 4 }}>
-                  <Button variant="ghost" size="sm" aria-label={`Move ${u.title} up`} disabled={i === 0} onClick={() => move(i, -1)}>↑</Button>
-                  <Button variant="ghost" size="sm" aria-label={`Move ${u.title} down`} disabled={i === units.length - 1} onClick={() => move(i, 1)}>↓</Button>
-                  <Button variant="ghost" size="sm" aria-label={`Rename ${u.title}`} onClick={() => setRenaming(u)}>Rename</Button>
-                  <Button variant="ghost" size="sm" aria-label={`${u.archived ? 'Restore' : 'Archive'} ${u.title}`} onClick={() => archive(u)}>
-                    {u.archived ? 'Restore' : 'Archive'}
-                  </Button>
+                  {!u.archived && <>
+                    <Button variant="ghost" size="sm" aria-label={`Move ${u.title} up`} disabled={active.indexOf(u) === 0} onClick={() => move(u, -1)}>↑</Button>
+                    <Button variant="ghost" size="sm" aria-label={`Move ${u.title} down`} disabled={active.indexOf(u) === active.length - 1} onClick={() => move(u, 1)}>↓</Button>
+                    <Button variant="ghost" size="sm" aria-label={`Rename ${u.title}`} onClick={() => setRenaming(u)}>Rename</Button>
+                    <Button variant="ghost" size="sm" aria-label={`Archive ${u.title}`} onClick={() => setArchiving(u)}>Archive</Button>
+                  </>}
                 </div>
               </li>
             )
@@ -126,9 +130,13 @@ function Units({ classId, units, reload }) {
           onChange={(e) => setTitle(e.target.value)} error={error} className="grow" />
         <Button type="submit" style={{ marginTop: 28 }}>Add unit</Button>
       </form>
+      <Modal open={!!archiving} title={`Archive ${archiving?.title}?`} onClose={() => setArchiving(null)}
+        footer={<><Button variant="secondary" onClick={() => setArchiving(null)}>Cancel</Button><Button variant="danger" onClick={() => archive(archiving)}>Archive</Button></>}>
+        <p>Students stop seeing this unit. Archiving can’t be undone yet.</p>
+      </Modal>
       {renaming && (
         <RenameDialog open title="Rename unit" label="Unit title" initial={renaming.title} onClose={() => setRenaming(null)}
-          onSave={async (t) => { await api.updateUnit(renaming.unit_id, { title: t }); await reload() }} />
+          onSave={async (t) => { await api.updateUnit(classId, renaming.unit_id, { title: t }); await reload() }} />
       )}
     </section>
   )
@@ -157,7 +165,7 @@ function Roster({ classId, roster, reload }) {
             <li key={s.user_id} className="list-item">
               <div>
                 <div style={{ fontWeight: 600 }}>{s.display_name}</div>
-                <div className="small muted">{s.email}</div>
+                {s.email && <div className="small muted">{s.email}</div>}
               </div>
               <div className="row">
                 <span className="small muted">Joined {day(s.joined_at)}</span>

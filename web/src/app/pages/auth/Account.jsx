@@ -1,4 +1,4 @@
-// US-66: your details, replay the walkthrough, and delete the account (password required).
+// US-66: your details, replay the walkthrough, and delete the account (type your email to confirm).
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useAuth } from '../../auth.jsx'
@@ -8,16 +8,17 @@ export function Account() {
   const { api, user, signOut } = useAuth()
   const navigate = useNavigate()
   const [open, setOpen] = useState(false)
-  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
   const [error, setError] = useState(null)
   const [busy, setBusy] = useState(false)
 
   async function remove(e) {
     e.preventDefault()
+    if (confirm.trim().toLowerCase() !== user.email.toLowerCase()) { setError('Type your email exactly as shown.'); return }
     setBusy(true)
     setError(null)
     try {
-      await api.deleteAccount({ password })
+      await api.deleteAccount()
       await signOut(() => navigate('/'))
     } catch (err) {
       setError(err.message)
@@ -49,14 +50,14 @@ export function Account() {
           <Button variant="danger" onClick={() => setOpen(true)}>Delete my account</Button>
         </Card>
       </div>
-      <Modal open={open} title="Delete your account?" onClose={() => { setOpen(false); setError(null); setPassword('') }}>
+      <Modal open={open} title="Delete your account?" onClose={() => { setOpen(false); setError(null); setConfirm('') }}>
         <form className="stack" onSubmit={remove}>
-          <p>Type your password to confirm. Your classes{user.role === 'teacher' ? ' and units' : ' and progress'} will be removed.</p>
-          <Field label="Password" type="password" autoComplete="current-password" value={password}
-            onChange={(e) => setPassword(e.target.value)} error={error} />
+          <p>Your classes{user.role === 'teacher' ? ' and units' : ' and progress'} will be removed. To confirm, type <strong>{user.email}</strong>.</p>
+          <Field label="Your email" type="email" autoComplete="off" value={confirm}
+            onChange={(e) => setConfirm(e.target.value)} error={error} />
           <div className="modal-foot">
             <Button variant="secondary" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button type="submit" variant="danger" loading={busy} disabled={!password}>Delete account</Button>
+            <Button type="submit" variant="danger" loading={busy} disabled={!confirm.trim()}>Delete account</Button>
           </div>
         </form>
       </Modal>

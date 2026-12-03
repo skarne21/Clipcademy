@@ -174,7 +174,7 @@ export function TourPage() {
   const navigate = useNavigate()
   const [step, setStep] = useState(0)
   const [state, setState] = useState({ uploaded: false, cap: 4, instructions: '', topics: SAMPLE_OUTLINE_TOPICS.map((t) => t.name),
-    style: 'stick_figure', character: 'nerd', background: 'grass_sky', checks: [false, false, false], published: false })
+    style: 'stick_figure', character: 'nerd', background: 'meadow', checks: [false, false, false], published: false })
   const set = (changes) => setState((s) => ({ ...s, ...changes }))
   const steps = tour === 'teacher' ? teacherSteps(state, set) : studentSteps(state, set)
   const [title, body] = steps[step]

@@ -47,7 +47,7 @@ describe('sign up (US-62)', () => {
     await fillSignUp(user)
     expect(await screen.findByRole('heading', { name: 'Check your UVA email' })).toBeInTheDocument()
     expect(screen.getByText(/pat@virginia.edu/)).toBeInTheDocument()
-    expect(s.outbox.at(-1)).toMatchObject({ kind: 'verify', to: 'pat@virginia.edu' })
+    expect(s.outbox.at(-1)).toMatchObject({ purpose: 'verify', to: 'pat@virginia.edu' })
   })
 
   it('links the privacy notice, which says what is stored and how to delete it (US-66)', async () => {
@@ -60,14 +60,18 @@ describe('sign up (US-62)', () => {
 })
 
 describe('verify email (US-63)', () => {
-  it('signs in from the link and opens the dashboard', async () => {
+  it('confirms the email from the link, then sends the person to sign in', async () => {
     const s = server()
-    const { user } = setup({ path: '/signup', server: s })
+    const { user, unmount } = setup({ path: '/signup', server: s })
     await fillSignUp(user)
     await screen.findByRole('heading', { name: 'Check your UVA email' })
     const { token } = s.outbox.at(-1)
-    setup({ path: `/verify?token=${token}`, server: s })
-    expect(await screen.findAllByRole('heading', { level: 1, name: 'Your classes' })).not.toHaveLength(0)
+    unmount()
+    const next = setup({ path: `/verify?token=${token}`, server: s })
+    expect(await screen.findByRole('heading', { level: 1, name: 'Email confirmed' })).toBeInTheDocument()
+    expect(s.state.users[0].verified).toBe(true)
+    await next.user.click(within(screen.getByRole('main')).getByRole('link', { name: 'Sign in' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument()
   })
 
   it('explains an expired link and resends it', async () => {
@@ -78,7 +82,7 @@ describe('verify email (US-63)', () => {
     await user.type(screen.getByLabelText('UVA email'), 'pat@virginia.edu')
     await user.click(screen.getByRole('button', { name: 'Send a new link' }))
     expect(await screen.findByRole('heading', { name: 'Check your UVA email' })).toBeInTheDocument()
-    expect(s.outbox.at(-1)).toMatchObject({ kind: 'verify', to: 'pat@virginia.edu' })
+    expect(s.outbox.at(-1)).toMatchObject({ purpose: 'verify', to: 'pat@virginia.edu' })
   })
 })
 
@@ -102,8 +106,9 @@ describe('sign in (US-63, US-64)', () => {
     s.addUser({ email: 'pat@virginia.edu', display_name: 'Pat', role: 'teacher', verified: false })
     const { user } = setup({ path: '/signin', server: s })
     await signIn(user)
+    // The backend gives one answer for a wrong password and an unconfirmed email, so the hint covers both.
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent('Confirm your email first.')
+    expect(alert).toHaveTextContent('Email or password is not correct. Just signed up? Confirm your email first.')
     await user.click(within(alert).getByRole('button', { name: 'Send the link again' }))
     expect(await screen.findByRole('heading', { name: 'Check your UVA email' })).toBeInTheDocument()
   })
@@ -114,12 +119,11 @@ describe('sign in (US-63, US-64)', () => {
     const first = setup({ path: '/signin', server: s })
     await signIn(first.user)
     expect(await screen.findByRole('heading', { name: 'Enter the 6-digit code' })).toBeInTheDocument()
-    expect(localStorage.getItem('clipcademy-device')).toBeTruthy()
     await first.user.type(screen.getByLabelText('Code from your email'), '000000')
     await first.user.click(screen.getByRole('button', { name: 'Confirm' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('That code isn’t right.')
+    expect(await screen.findByRole('alert')).toHaveTextContent('That code isn’t right, or it expired.')
     await first.user.clear(screen.getByLabelText('Code from your email'))
-    await first.user.type(screen.getByLabelText('Code from your email'), s.outbox.at(-1).code)
+    await first.user.type(screen.getByLabelText('Code from your email'), s.outbox.at(-1).token)
     await first.user.click(screen.getByRole('button', { name: 'Confirm' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Your classes' })).toBeInTheDocument()
     first.unmount()
@@ -143,8 +147,7 @@ describe('sign in (US-63, US-64)', () => {
 
   it('returns to the page that asked for sign-in', async () => {
     const { server: s, student } = seededServer()
-    localStorage.setItem('clipcademy-device', 'known-device')
-    s.state.devices.push(`${student.user_id}:known-device`)
+    s.trustDevice(student.user_id)
     const { user } = setup({ path: '/student/classes/' + s.state.classes[0].class_id, server: s })
     await screen.findByRole('heading', { level: 1, name: 'Sign in' })
     await signIn(user, 'stu@virginia.edu')
@@ -195,18 +198,18 @@ describe('password reset (US-64)', () => {
 })
 
 describe('account (US-66)', () => {
-  it('deletes the account only after the password is typed again', async () => {
+  it('deletes the account only after the email is typed to confirm', async () => {
     const { server: s, teacher } = seededServer()
     const { user } = setup({ path: '/account', server: s, signIn: teacher.user_id })
     expect(await screen.findByText('teach@virginia.edu')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Delete my account' }))
     const dialog = await screen.findByRole('dialog', { name: 'Delete your account?' })
-    await user.type(within(dialog).getByLabelText('Password'), 'wrong password')
+    await user.type(within(dialog).getByLabelText('Your email'), 'someone@virginia.edu')
     await user.click(within(dialog).getByRole('button', { name: 'Delete account' }))
-    expect(await within(dialog).findByText('That password isn’t right.')).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { level: 1, name: /class notes/i })).not.toBeInTheDocument()
-    await user.clear(within(dialog).getByLabelText('Password'))
-    await user.type(within(dialog).getByLabelText('Password'), 'correct horse')
+    expect(await within(dialog).findByText('Type your email exactly as shown.')).toBeInTheDocument()
+    expect(s.state.users).toHaveLength(2)
+    await user.clear(within(dialog).getByLabelText('Your email'))
+    await user.type(within(dialog).getByLabelText('Your email'), 'teach@virginia.edu')
     await user.click(within(dialog).getByRole('button', { name: 'Delete account' }))
     expect(await screen.findByRole('heading', { level: 1, name: /class notes/i })).toBeInTheDocument()
     expect(s.state.users.find((u) => u.user_id === teacher.user_id)).toBeUndefined()

@@ -6,10 +6,11 @@ up to date; see [`FINAL_REFRESH_WORK_SPLIT.md`](FINAL_REFRESH_WORK_SPLIT.md) B8.
 How to read the columns:
 - **Unit and screen tests**: Vitest files in `web/src/app/test/`, run with `npm test` in `web/`.
 - **Browser e2e**: `web/e2e/react-app.mjs`, run with `npm run e2e:app` against a dev server started with `VITE_API_MODE=mock`.
-- **Real API**: a check that can only pass once Member A's endpoints from [`FINAL_REFRESH_API_CONTRACT.md`](FINAL_REFRESH_API_CONTRACT.md) exist.
+- **Real API**: checks still needed on the real server. Gaps the client works around are listed in [`FINAL_REFRESH_API_HANDOFF.md`](FINAL_REFRESH_API_HANDOFF.md), "React app wiring and gaps".
 
 Status as of 2 December 2026:
-- Tests: 146 Vitest tests pass, and the e2e passes against the mock.
+- Tests: 151 Vitest tests pass against a mock that speaks Member A's wire format.
+- The e2e passes against the real server with offline providers (`learning/e2e_server.py`) and against the mock.
 - **No story is signed off yet.** Each one still needs its Real API check and A's acceptance.
 
 | Story | Unit and screen tests | Browser e2e (mock) | Still needed (real API / sign-off) |
@@ -30,17 +31,17 @@ Status as of 2 December 2026:
 | US-75 Background per topic | as above | — | Renderer honours background |
 | US-76 Character per topic | as above | — | Renderer honours character voice and art |
 | US-77 Fast, calm React app | `shell.test.jsx`; `components.test.jsx` | whole run; no console errors | Lighthouse or load check on the deployed build |
-| US-78 Port browser checks | — | `e2e/react-app.mjs` passes (mock) | Run the same script against the real API; port the legacy `e2e/*.mjs` checks before removing the old pages |
+| US-78 Port browser checks | — | `e2e/react-app.mjs` passes (real server, offline providers; and mock) | Run it with real providers on the deployed host; port the legacy `e2e/*.mjs` checks before removing the old pages |
 | US-79 Premium waitlist | `pages.test.jsx` › Premium, admin | — | Real `/waitlist` storage |
 | US-80 Feedback | `pages.test.jsx` › feedback, admin | — | Real `/feedback`, admin-only on the server |
-| US-81 Walkthrough | `walkthrough.test.jsx` (includes the shared-tab fix from UX review F1) | welcome dialog skipped for each new user | `tours_seen` stored on the server |
+| US-81 Walkthrough | `walkthrough.test.jsx` (includes the shared-tab fix from UX review F1) | welcome dialog skipped for each new user | `tours_seen` stored on the server (client uses localStorage until then) |
 | US-82 Real testimonials | `pages.test.jsx` › testimonials (US-82); `api.test.js` | — | Permitted quotes only, supplied by the team |
 | US-83 Install from Chrome | `pwa.test.js` | — | Install on a real phone; Lighthouse installability on the deployed HTTPS host |
 | US-84 Fix what confuses users | regression tests for F1, F2 and F5 | screenshots in [`ux-review/`](ux-review/) | Second review pass on the integrated app ([`UX_REVIEW.md`](UX_REVIEW.md)); open findings F6 and F7 |
 
 ## Release order (B and A)
 
-1. A ships auth, classes and units endpoints. B then points the e2e at the real API (APP=… without mock mode) and fixes any contract drift.
+1. Done: A shipped auth, classes and units endpoints. B rewired the client and the e2e passes on the real server. The remaining gaps are listed in the handoff.
 2. A ships outline and generation. B runs the review flow on real clips and does the second UX pass.
 3. Port the legacy e2e checks and confirm parity. Only then remove the old pages (US-78).
 4. Deploy over HTTPS, run the US-83 install check, and sign off each row with A.

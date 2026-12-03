@@ -13,19 +13,19 @@ export function DevMail({ server }) {
     <details className="devmail">
       <summary>Dev mail ({server.outbox.length})</summary>
       <div className="card">
-        <p className="small muted">Mock API: emails are shown here instead of being sent. Demo accounts use the password “correct horse”: teacher@virginia.edu, student@virginia.edu, premium@virginia.edu.</p>
+        <p className="small muted">Mock API: emails are shown here instead of being sent. Demo accounts use the password “correct horse”: teacher@virginia.edu, student@virginia.edu, premium@virginia.edu. Admin token: admin-token.</p>
         {mail.length === 0 ? <p className="small">No emails yet.</p> : (
           <ul className="list">
             {mail.map((m, i) => (
               <li key={i} className="list-item" style={{ display: 'block' }}>
                 <div className="small muted">To {m.to}</div>
-                {m.kind === 'code' ? <div>Sign-in code: <strong className="mono">{m.code}</strong></div>
-                  : <a href={`/app.html#${m.link}`}>{m.kind === 'verify' ? 'Confirm email link' : 'Reset password link'}</a>}
+                {m.purpose === 'signin' ? <div>Sign-in code: <strong className="mono">{m.token}</strong></div>
+                  : <a href={`/app.html#/${m.purpose === 'verify' ? 'verify' : 'reset'}?token=${encodeURIComponent(m.token)}`}>{m.purpose === 'verify' ? 'Confirm email link' : 'Reset password link'}</a>}
               </li>
             ))}
           </ul>
         )}
-        <button type="button" className="btn-link small" onClick={() => { server.reset(); localStorage.removeItem('clipcademy-device'); location.reload() }}>Reset mock data</button>
+        <button type="button" className="btn-link small" onClick={() => { server.reset(); localStorage.clear(); location.reload() }}>Reset mock data</button>
       </div>
     </details>
   )
