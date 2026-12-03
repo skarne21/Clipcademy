@@ -131,6 +131,33 @@ class TeacherAuth(Platform):
         self.assertEqual(call(self.app, 'GET', '/teacher/courses', headers={'Authorization': 'Bearer nope'})[0], 401)
         self.assertEqual(call(self.app, 'GET', '/teacher/courses', headers=AUTH)[0], 200)
 
+    def guess(self, app, password, client='203.0.113.7'):
+        headers = {'Authorization': f'Bearer {password}', 'X-Forwarded-For': f'198.51.100.1, {client}'}
+        return call(app, 'GET', '/teacher/courses', headers=headers)
+
+    def test_repeated_wrong_passwords_are_slowed_down(self):
+        # Issue #143: after 10 wrong passwords from one address in 15 minutes, that address must wait.
+        import courses
+        now = [1000.0]
+        app = courses.make_courses_app(self.store, self.data, TOKEN, self.worker, clock=lambda: now[0])
+        for _ in range(10):
+            self.assertEqual(self.guess(app, 'nope')[0], 401)
+        status, headers, body = self.guess(app, TOKEN)  # even the right password, so guessing learns nothing
+        self.assertEqual(status, 429, body)
+        self.assertIn('Retry-After', headers)
+        self.assertEqual(self.guess(app, TOKEN, client='192.0.2.55')[0], 200)  # other teachers are unaffected
+        now[0] += 15 * 60 + 1
+        self.assertEqual(self.guess(app, TOKEN)[0], 200)
+
+    def test_the_client_address_is_the_proxys_last_forwarded_entry(self):
+        # A client can add its own X-Forwarded-For entries, but the proxy appends the real address last.
+        import courses
+        app = courses.make_courses_app(self.store, self.data, TOKEN, self.worker, clock=lambda: 0.0)
+        for n in range(10):
+            headers = {'Authorization': 'Bearer nope', 'X-Forwarded-For': f'10.0.0.{n}, 203.0.113.7'}
+            call(app, 'GET', '/teacher/courses', headers=headers)
+        self.assertEqual(self.guess(app, TOKEN)[0], 429)
+
     def test_no_password_configured_locks_teacher_pages(self):
         import courses
         app = courses.make_courses_app(self.store, self.data, None, self.worker)
