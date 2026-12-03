@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import puppeteer from 'puppeteer-core'
 
-const APP = (process.env.APP ?? 'http://127.0.0.1:5173/').replace(/\/$/, '')
+const APP = (process.env.APP ?? 'http://localhost:5173/').replace(/\/$/, '')
 const CHROME =
   process.env.CHROME ??
   { win32: 'C:/Program Files/Google/Chrome/Application/chrome.exe', darwin: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }[process.platform] ??

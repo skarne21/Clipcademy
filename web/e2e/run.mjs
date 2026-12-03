@@ -1,6 +1,7 @@
 // End-to-end run of Member3_SPEC test cases 1–14 in headless Chrome.
 // Needs, in two terminals:
-//   CLIPCADEMY_BUILD_IDS=dev CLIPCADEMY_ADMIN_TOKEN=t CLIPCADEMY_DB=/tmp/e2e.db python learning/app.py
+//   CLIPCADEMY_BUILD_IDS=study-4 CLIPCADEMY_ADMIN_TOKEN=t CLIPCADEMY_DB=/tmp/e2e.db python learning/app.py
+//   (CLIPCADEMY_BUILD_IDS must include BUILD_ID from web/src/config.js; case 13 checks the export marks it ok)
 //   npm run dev   (or: npm run build && npm run preview -- --port 5173)
 // Then: npm run e2e. Use a scratch CLIPCADEMY_DB: this writes attempts and events.
 // /video-jobs is faked per case (VIDEO=real uses the server's own answer for the first case only).
@@ -8,9 +9,11 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import puppeteer from 'puppeteer-core'
 
-const APP = process.env.APP ?? 'http://127.0.0.1:5173/'
+const APP = process.env.APP ?? 'http://localhost:5173/'
 const API = process.env.API ?? 'http://127.0.0.1:8000'
 const TOKEN = process.env.ADMIN_TOKEN ?? 't'
+// The build ID the app sends with every event (web/src/config.js isn't importable here: it reads import.meta.env)
+const BUILD_ID = (await readFile(new URL('../src/config.js', import.meta.url), 'utf8')).match(/BUILD_ID = '([^']+)'/)[1]
 const CHROME =
   process.env.CHROME ??
   { win32: 'C:/Program Files/Google/Chrome/Application/chrome.exe', darwin: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }[process.platform] ??
@@ -341,7 +344,7 @@ const csv = await (await fetch(`${API}/events.csv`, { headers: { Authorization: 
 const sessions = new Set(log.events.map((e) => e.session_id))
 const lines = csv.trim().split(/\r?\n/).slice(1).filter((l) => sessions.has(l.split(',')[2]))
 assert.ok(lines.length > 0)
-assert.ok(lines.every((l) => l.includes(',P01,') && l.endsWith(',ok')), 'every row has P01 and build_id_status ok')
+assert.ok(lines.every((l) => l.includes(',P01,') && l.endsWith(',ok')), `every row has P01 and build_id_status ok; is ${BUILD_ID} in the server's CLIPCADEMY_BUILD_IDS?`)
 const names = lines.map((l) => l.split(',')[3])
 const uniqueAttempts = new Set(log.attempts.map((a) => a.attempt_id)).size
 assert.equal(names.filter((x) => x === 'question_answered').length, uniqueAttempts)
