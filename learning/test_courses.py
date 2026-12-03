@@ -186,6 +186,29 @@ class Uploads(Platform):
     def test_unknown_course(self):
         self.assertEqual(self.upload('no_such_course')[0], 404)
 
+    def stored(self, course):
+        folder = self.data / 'courses' / course['course_id'] / 'uploads'
+        return {p.name: p.read_bytes() for p in folder.iterdir()}
+
+    def test_different_files_never_overwrite_each_other(self):
+        # Names are cleaned (lowercase, symbols to _) and cut to 60 characters, so different files used to land on
+        # the same stored name and the later upload silently replaced the earlier one.
+        course = self.new_course()
+        long = 'Introduction to Microeconomics - Lecture Slides, Week 3: Supply and Demand'
+        files = {'Lecture 1.pdf': b'%PDF first', 'lecture_1.pdf': b'%PDF second', 'LECTURE-1.pdf': b'%PDF third',
+                 f'{long} Part 1.pdf': b'%PDF part 1', f'{long} Part 2.pdf': b'%PDF part 2'}
+        names = [self.upload(course['course_id'], n.replace(' ', '%20'), d)[2]['name'] for n, d in files.items()]
+        self.assertEqual(len(set(names)), len(files), names)
+        self.assertEqual(sorted(self.stored(course).values()), sorted(files.values()))
+        self.assertEqual(len(self.view(course['course_id'])['materials']), len(files))
+
+    def test_uploading_the_same_file_again_replaces_it(self):
+        course = self.new_course()
+        first = self.upload(course['course_id'], 'Week%201%20Notes.pdf', b'%PDF draft')[2]['name']
+        again = self.upload(course['course_id'], 'Week%201%20Notes.pdf', b'%PDF final')[2]['name']
+        self.assertEqual(first, again)
+        self.assertEqual(self.stored(course), {first: b'%PDF final'})
+
 
 class Jobs(Platform):
     def test_generate_needs_material(self):

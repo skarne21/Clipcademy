@@ -5,6 +5,7 @@ Teacher routes need `Authorization: Bearer <CLIPCADEMY_TEACHER_TOKEN>`. Generate
 live for the class as soon as the job finishes; a teacher can delete a bad one. Everything lives in one
 SQLite file and one folder per course under the data directory (a mounted disk in production).
 """
+import hashlib
 import hmac
 import importlib.util
 import json
@@ -371,7 +372,12 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
             raise HttpError(413, 'file', f'files must be at most {MAX_UPLOAD // (1024 * 1024)} MB')
         if length <= 0:
             raise HttpError(400, 'file', 'the file is empty')
-        safe = (re.sub(r'[^a-z0-9_-]+', '_', stem.lower()).strip('_') or 'material')[:60] + suffix
+        clean = re.sub(r'[^a-z0-9_-]+', '_', stem.lower()).strip('_') or 'material'
+        if clean == stem and len(clean) <= 60:
+            safe = clean + suffix
+        else:  # cleaning or cutting changed the name: tag it with the original so different files never collide
+            tag = hashlib.sha256(name.encode('utf-8')).hexdigest()[:6]
+            safe = f'{clean[:53]}_{tag}{suffix}'
         folder = courses_root / course['course_id'] / 'uploads'
         folder.mkdir(parents=True, exist_ok=True)
         data = environ['wsgi.input'].read(length)
