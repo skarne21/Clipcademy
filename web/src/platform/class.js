@@ -33,7 +33,7 @@ function codeScreen(message) {
   mount(app,
     h('h1', {}, 'Join your class'),
     h('p', { class: 'lede' }, 'Enter the 6-character code your teacher gave you.'),
-    h('form', { class: 'stack', onsubmit: join },
+    h('form', { class: 'stack panel', onsubmit: join },
       h('label', { for: 'code', class: 'field-label' }, 'Class code'),
       (input = h('input', { id: 'code', class: 'field code-input', autocomplete: 'off', autocapitalize: 'characters',
         maxlength: '6', value: remember.get(KEY) ?? '', 'aria-describedby': message ? 'code-error' : null })),

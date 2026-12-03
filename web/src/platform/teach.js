@@ -28,7 +28,7 @@ function signIn(message) {
   mount(app,
     h('h1', {}, 'ClipCademy for teachers'),
     h('p', { class: 'lede' }, 'Upload your class notes and get short stick-figure clips and practice questions. They go straight to your class, and you can delete any you don’t want.'),
-    h('form', { class: 'stack', onsubmit: async (e) => {
+    h('form', { class: 'stack panel', onsubmit: async (e) => {
       e.preventDefault()
       token = input.value.trim()
       remember.set(KEY, token)
@@ -64,7 +64,7 @@ async function coursesScreen() {
         h('a', { class: 'card-button', href: `#course/${c.course_id}` },
           h('span', { class: 'row-title' }, c.title),
           h('span', { class: 'row-sub' }, `Class code ${c.join_code} · created ${when(c.created_at)}`)))))
-      : h('p', { class: 'note' }, 'No courses yet. Create one to upload notes.'))
+      : h('p', { class: 'note empty' }, 'No courses yet. Create one to upload notes.'))
   title.focus()
 }
 
