@@ -123,6 +123,27 @@ class Loop(Platform):
         self.assertEqual(status, 200, first)
         self.assertEqual(first, again)
 
+    def restarted(self):
+        import courses  # a new app on the same data directory, as after a server restart
+        return courses.make_courses_app(courses.CourseStore(self.data / 'courses.db'), self.data, 'unused', None)
+
+    def test_a_resent_answer_is_recognised_after_a_restart(self):
+        # Issue #142: answers lived in an in-memory dict, never trimmed and lost on restart. The first request to
+        # the restarted server is a changed copy of an earlier answer: only a stored log can refuse it.
+        body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'price_changes', 'question_id': self.q('q1'),
+                'selected_choice_id': 'B', 'remediation_state': {}}
+        first = call(self.app, 'POST', f'/courses/{self.code}/attempts', body)[2]
+        app = self.restarted()
+        self.assertEqual(call(app, 'POST', f'/courses/{self.code}/attempts', {**body, 'selected_choice_id': 'A'})[0], 409)
+        self.assertEqual(call(app, 'POST', f'/courses/{self.code}/attempts', body)[2], first)
+
+    def test_biology_class_answers_are_recognised_after_a_restart(self):
+        body = {'attempt_id': str(uuid.uuid4()), 'objective_id': 'synthesis_direction_and_primer',
+                'question_id': 'rep-q1', 'selected_choice_id': 'A', 'remediation_state': {}}
+        call(self.app, 'POST', '/courses/BIO101/attempts', body)
+        changed = {**body, 'selected_choice_id': 'B'}
+        self.assertEqual(call(self.restarted(), 'POST', '/courses/BIO101/attempts', changed)[0], 409)
+
 
 class OlderCourse(Platform):
     def test_wrong_answer_without_misconceptions_ends_in_needs_review(self):

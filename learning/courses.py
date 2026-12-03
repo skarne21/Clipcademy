@@ -82,6 +82,8 @@ class CourseStore:
                 CREATE TABLE IF NOT EXISTS questions (question_id TEXT PRIMARY KEY, course_id TEXT NOT NULL,
                     objective_id TEXT, objective_label TEXT, data TEXT NOT NULL, status TEXT NOT NULL, note TEXT,
                     created_at TEXT, reviewed_at TEXT);
+                CREATE TABLE IF NOT EXISTS attempts (attempt_id TEXT PRIMARY KEY, request TEXT NOT NULL,
+                    result TEXT NOT NULL, created_at TEXT NOT NULL);
             """)
 
     def q(self, sql, args=()):
@@ -196,6 +198,26 @@ class CourseStore:
             if name in (record.get('video_file'), record.get('captions_file')):
                 return True
         return False
+
+
+class Attempts:
+    """The attempt_id -> (request, result) mapping grading.grade() expects, kept in the course database so it
+    neither grows in memory nor forgets re-sent answers after a restart (same idea as learning/app.py's
+    AttemptStore)."""
+
+    def __init__(self, store):
+        self.store = store
+
+    def __contains__(self, attempt_id):
+        return bool(self.store.q('SELECT 1 FROM attempts WHERE attempt_id = ?', (attempt_id,)))
+
+    def __getitem__(self, attempt_id):
+        row = self.store.q('SELECT request, result FROM attempts WHERE attempt_id = ?', (attempt_id,))[0]
+        return json.loads(row['request']), json.loads(row['result'])
+
+    def __setitem__(self, attempt_id, value):
+        self.store.x('INSERT INTO attempts VALUES (?, ?, ?, ?)',
+                     (attempt_id, *(json.dumps(v, ensure_ascii=False) for v in value), now()))
 
 
 def clip_view(row, teacher=True):
@@ -325,9 +347,7 @@ def biology_class():
 def make_courses_app(store, data_dir, teacher_token, worker=None):
     data_dir = Path(data_dir)
     courses_root = data_dir / 'courses'
-    # ponytail: attempt results kept in memory only to answer a re-sent attempt the same way; lost on restart, which
-    # just means a re-send after a restart is graded again. Persist them if that ever matters.
-    attempts = {}
+    attempts = Attempts(store)  # answers a re-sent attempt the same way, across restarts
 
     def read_json(environ):
         try:
@@ -436,7 +456,8 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
         """US-42: POST /attempts as in the MVP (Member2_SPEC), for a course's objective."""
         if (code or '').upper() == BIOLOGY_CODE:  # US-49: the biology answer key and packets, grading's defaults
             try:
-                return 200, grading.grade(read_json(environ), attempts)
+                with store.lock:  # grading checks, then saves, the attempt_id: one request at a time
+                    return 200, grading.grade(read_json(environ), attempts)
             except grading.GradingError as e:
                 raise HttpError(e.status, e.field, e.message)
         course = store.course_by_code(code or '')
@@ -448,7 +469,8 @@ def make_courses_app(store, data_dir, teacher_token, worker=None):
             raise HttpError(400, 'objective_id', 'unknown objective in this class')
         packet, key, questions = found
         try:
-            result = grading.grade(body, attempts, {packet['objective_id']: packet}, key, questions)
+            with store.lock:
+                result = grading.grade(body, attempts, {packet['objective_id']: packet}, key, questions)
         except grading.GradingError as e:
             raise HttpError(e.status, e.field, e.message)
         return 200, result
