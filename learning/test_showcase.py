@@ -17,6 +17,7 @@ from wsgiref.simple_server import WSGIRequestHandler, make_server
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import accounts  # noqa: E402
 import courses  # noqa: E402
 import demo  # noqa: E402
 import preflight  # noqa: E402
@@ -96,6 +97,71 @@ class Seed(unittest.TestCase):
             demo.reset(self.data, 'A', code=taken)
         with self.assertRaises(demo.DemoError):
             demo.reset(self.data, 'A', code='BAD-01')
+
+
+class DemoClass(unittest.TestCase):
+    """The React app's students join classes, not courses: with --teacher-email the demo unit sits in a class
+    whose code is TRYME2, so a signed-in UVA student can join it and play it."""
+
+    def setUp(self):
+        self.data = Path(tempfile.mkdtemp(prefix='clipcademy-demo-class-'))
+        self.addCleanup(shutil.rmtree, self.data, True)
+
+    def user(self, email, role, verified=True):
+        store = courses.CourseStore(self.data / 'courses.db')
+        users = accounts.AccountStore(self.data / 'courses.db', self.data / 'emails', connection=store.db, lock=store.lock)
+        users.sign_up(email, 'correct horse battery', role.title(), role)
+        if verified:
+            with store.db:
+                store.db.execute('UPDATE users SET verified_at=? WHERE email=?', (courses.now(), email))
+        user = users.user_by_email(email)
+        session = users.create_session(user['user_id'])
+        store.db.close()
+        return {'Cookie': f"clipcademy_session={session['session_token']}", 'X-CSRF-Token': session['csrf_token']}
+
+    def app(self):
+        store = courses.CourseStore(self.data / 'courses.db')
+        self.addCleanup(store.db.close)
+        users = accounts.AccountStore(self.data / 'courses.db', self.data / 'emails', connection=store.db, lock=store.lock)
+        return courses.make_courses_app(store, self.data, 'secret', account_store=users)
+
+    def test_signed_in_student_joins_the_demo_class_and_plays_the_unit(self):
+        self.user('teacher@virginia.edu', 'teacher')
+        student = self.user('student@virginia.edu', 'student')
+        out = demo.reset(self.data, 'Prof. Reviewer', teacher_email='teacher@virginia.edu')
+        self.assertEqual(out['class_code'], 'TRYME2')
+        app = self.app()
+        status, _, joined = call(app, 'POST', '/classes/join', {'join_code': 'tryme2'}, student)
+        self.assertEqual(status, 200, joined)
+        status, _, cls = call(app, 'GET', f"/classes/{joined['class_id']}", headers=student)
+        self.assertEqual(status, 200, cls)
+        self.assertEqual([u['title'] for u in cls['units']], [demo.DEMO_TITLE])
+        status, _, course = call(app, 'GET', cls['units'][0]['player_api_path'], headers=student)
+        self.assertEqual(status, 200, course)
+        self.assertEqual(len(course['objectives']), out['objectives'])
+
+    def test_reset_keeps_the_class_and_its_students(self):
+        self.user('teacher@virginia.edu', 'teacher')
+        student = self.user('student@virginia.edu', 'student')
+        first = demo.reset(self.data, 'A', teacher_email='teacher@virginia.edu')
+        call(self.app(), 'POST', '/classes/join', {'join_code': 'TRYME2'}, student)
+        second = demo.reset(self.data, 'B', teacher_email='teacher@virginia.edu')
+        self.assertEqual(first['class_id'], second['class_id'])
+        status, _, mine = call(self.app(), 'GET', '/classes', headers=student)
+        self.assertEqual([c['class_id'] for c in mine['classes']], [second['class_id']])
+
+    def test_refuses_an_unverified_or_non_teacher_owner_and_a_taken_class_code(self):
+        self.user('pending@virginia.edu', 'teacher', verified=False)
+        self.user('student@virginia.edu', 'student')
+        for email in ('pending@virginia.edu', 'student@virginia.edu', 'nobody@virginia.edu'):
+            with self.assertRaises(demo.DemoError):
+                demo.reset(self.data, 'A', teacher_email=email)
+        self.user('teacher@virginia.edu', 'teacher')
+        store = courses.CourseStore(self.data / 'courses.db')
+        taken = store.create_class('someone-else', 'Real class')['join_code']
+        store.db.close()
+        with self.assertRaises(demo.DemoError):
+            demo.reset(self.data, 'A', code=taken, teacher_email='teacher@virginia.edu')
 
 
 class Preflight(unittest.TestCase):

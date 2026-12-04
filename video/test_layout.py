@@ -7,6 +7,7 @@ students see rather than a layout constant. Skipped when Node or the Remotion pa
 import json
 import importlib.util
 import shutil
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -17,6 +18,13 @@ REMOTION = HERE / 'remotion'
 CAPTION_TOP, CAPTION_BOTTOM, RIGHT_EDGE, BOTTOM_EDGE = 760, 1000, 600, 1080
 
 
+def free_port():
+    """Remotion's bundle server defaults to port 3000, which another local dev server may already hold."""
+    with socket.socket() as s:
+        s.bind(('127.0.0.1', 0))
+        return s.getsockname()[1]
+
+
 def frame(words, tmp):
     props = {'fps': 24, 'durationInFrames': 24, 'audio': 'silence.wav', 'title': 'Layout check',
              'sources': 'Sources: test', 'diagram': 'strand', 'stage': {'strand': 3, 'slots': 10},
@@ -24,7 +32,7 @@ def frame(words, tmp):
     (tmp / 'props.json').write_text(json.dumps(props), encoding='utf-8')
     out = tmp / 'frame.png'
     subprocess.run([shutil.which('npx'), 'remotion', 'still', 'src/index.ts', 'Clip', str(out), '--frame=6',
-                    f'--props={tmp / "props.json"}', '--log=error'], cwd=REMOTION, check=True, capture_output=True)
+                    f'--props={tmp / "props.json"}', f'--port={free_port()}', '--log=error'], cwd=REMOTION, check=True, capture_output=True)
     from PIL import Image
     return Image.open(out).convert('RGB')
 

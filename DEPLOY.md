@@ -134,6 +134,15 @@ An Azure for Students VM (Ubuntu 24.04, 2 vCPU / 4 GB, static public IP), Docker
      --release-id biology-L19-L22-source-check-v1
    ```
 
+8. **Demo class for visitors (code `TRYME2`).** Sign up on the site as a teacher with a `@virginia.edu` address and
+   confirm the email, then put the seeded demo unit in a class owned by that account. Students sign in, enter
+   `TRYME2` and get the demo unit. Rerun it to reset the demo; the class and its students stay.
+
+   ```sh
+   sudo docker exec -w /app clipcademy python3 learning/demo.py reset --data /data \
+     --reviewer "Name of the person who checked the sample" --teacher-email you@virginia.edu
+   ```
+
 **Updating:** rsync again, then rebuild and replace the container. The `clipcademy-data` volume keeps accounts,
 classes and videos. Changing `~/clipcademy.env` also needs the container replaced, because `docker restart`
 keeps the old environment.

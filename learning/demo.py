@@ -7,6 +7,10 @@ who checked it. Reset touches only the demo course's rows and folder; use a demo
 
     python3 learning/demo.py reset --data /path/to/demo-data --reviewer "Name of the person who reviewed it"
     python3 learning/demo.py reset --data ... --reviewer ... --code TRYME2    # the default code
+    python3 learning/demo.py reset --data ... --reviewer ... --teacher-email prof@virginia.edu
+
+With --teacher-email the demo course becomes a unit in a demo class owned by that verified teacher account, and the
+class uses the same code, so signed-in students join it from the React app. Reset keeps the class and its students.
 
 Prints the class code and the student path. It never reads or prints API keys or the teacher password.
 """
@@ -22,6 +26,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
+import accounts  # noqa: E402
 import courses  # noqa: E402
 import grading  # noqa: E402
 
@@ -29,6 +34,8 @@ VIDEO = HERE.parent / 'video'
 DEMO_ID = 'showcase_demo'
 DEMO_TITLE = 'Sample course (demo): DNA replication and repair'
 DEFAULT_CODE = 'TRYME2'
+DEMO_CLASS_ID = 'showcase-demo-class'
+DEMO_CLASS_NAME = 'Demo class: DNA replication and repair'
 PREFIX = 'showcase-'
 CHECKS = {'clips': True, 'questions': True, 'sources': True}
 # Every table that holds rows for a course (Member A's versioned schema), so a reset leaves nothing behind.
@@ -88,7 +95,7 @@ def lessons():
     return questions, clips, files
 
 
-def reset(data_dir, reviewer, code=DEFAULT_CODE):
+def reset(data_dir, reviewer, code=DEFAULT_CODE, teacher_email=None, class_name=DEMO_CLASS_NAME):
     """Remove the demo course (only it) and seed it again, published. Returns what a visitor needs."""
     code = code.upper()
     if not re.fullmatch(f'[{courses.CODE_ALPHABET}]{{6}}', code):
@@ -100,12 +107,34 @@ def reset(data_dir, reviewer, code=DEFAULT_CODE):
     other = store.course_by_code(code)
     if other and other['course_id'] != DEMO_ID:
         raise DemoError(f'class code {code} belongs to another course ({other["course_id"]}); pick another --code')
+    owner = None
+    if teacher_email is not None:
+        users = accounts.AccountStore(data_dir / 'courses.db', data_dir / 'emails', connection=store.db, lock=store.lock)
+        try:
+            teacher = users.user_by_email(accounts.normalize_uva_email(teacher_email))
+        except ValueError:
+            teacher = None
+        if not teacher or teacher['role'] != 'teacher' or not teacher['verified_at'] or teacher['deleted_at']:
+            store.db.close()
+            raise DemoError('--teacher-email must name a verified teacher account; sign up and confirm it first')
+        owner = teacher['user_id']
+        taken = store.class_by_code(code)
+        if taken and taken['class_id'] != DEMO_CLASS_ID:
+            store.db.close()
+            raise DemoError(f'class code {code} belongs to another class ({taken["name"]}); pick another --code')
     folder = data_dir / 'courses' / DEMO_ID
     with store.lock, store.db:
         for table in TABLES:
             store.db.execute(f'DELETE FROM {table} WHERE course_id = ?', (DEMO_ID,))
         store.db.execute('INSERT INTO courses (course_id,title,join_code,created_at) VALUES (?,?,?,?)',
                          (DEMO_ID, DEMO_TITLE, code, courses.now()))
+        if owner:
+            # Keep the class row (and so its students) across resets; only its owner, name and code are refreshed.
+            store.db.execute('INSERT INTO classes (class_id,owner_id,name,join_code,created_at) VALUES (?,?,?,?,?) '
+                             'ON CONFLICT(class_id) DO UPDATE SET owner_id=excluded.owner_id, name=excluded.name, '
+                             'join_code=excluded.join_code', (DEMO_CLASS_ID, owner, class_name, code, courses.now()))
+            store.db.execute('UPDATE courses SET owner_id=?, class_id=?, unit_order=0 WHERE course_id=?',
+                             (owner, DEMO_CLASS_ID, DEMO_ID))
     shutil.rmtree(folder, ignore_errors=True)
     questions, clips, files = lessons()
     # Member A's versioned layout: media for a version lives in media/<version_id>/ and each clip record lists the
@@ -124,8 +153,11 @@ def reset(data_dir, reviewer, code=DEFAULT_CODE):
     store.publish_draft(DEMO_ID, reviewer, CHECKS, store.draft(DEMO_ID)['manifest_hash'],
                         corrections='Seeded showcase sample course (no provider calls).')
     store.db.close()
-    return {'course_id': DEMO_ID, 'join_code': code, 'class_path': f'/class.html#{code}',
-            'objectives': len({q['objective_id'] for q in questions}), 'questions': len(questions), 'clips': len(clips)}
+    out = {'course_id': DEMO_ID, 'join_code': code, 'class_path': f'/class.html#{code}',
+           'objectives': len({q['objective_id'] for q in questions}), 'questions': len(questions), 'clips': len(clips)}
+    if owner:
+        out.update(class_id=DEMO_CLASS_ID, class_code=code, class_path=f'/app.html#/join/{code}')
+    return out
 
 
 def main(argv=None):
@@ -135,14 +167,17 @@ def main(argv=None):
     r.add_argument('--data', required=True, help='the CLIPCADEMY_DATA folder the demo server uses (use a demo-only one)')
     r.add_argument('--reviewer', required=True, help='who reviewed the sample course content')
     r.add_argument('--code', default=DEFAULT_CODE, help=f'class code (default {DEFAULT_CODE})')
+    r.add_argument('--teacher-email', help='put the demo in a class owned by this verified teacher (React app)')
+    r.add_argument('--class-name', default=DEMO_CLASS_NAME, help='name of that class')
     args = parser.parse_args(argv)
     try:
-        out = reset(args.data, args.reviewer, args.code)
+        out = reset(args.data, args.reviewer, args.code, args.teacher_email, args.class_name)
     except DemoError as e:
         print(f'demo reset failed: {e}', file=sys.stderr)
         return 1
     print(f"Demo class {out['join_code']} ready: {out['objectives']} topics, {out['questions']} questions, "
-          f"{out['clips']} clips. Students open {out['class_path']}")
+          f"{out['clips']} clips. Students open {out['class_path']}"
+          + (" after signing in with a UVA email." if 'class_id' in out else ''))
     return 0
 
 
