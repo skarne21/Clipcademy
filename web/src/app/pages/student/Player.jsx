@@ -1,4 +1,5 @@
 // The student player (US-69, US-71), ported from web/src/platform/class.js to React and to account sessions.
+// Clips play in the full-screen swipe feed (ClipFeed.jsx, US-85 to US-87).
 // Each topic opens on its question (recall first). A wrong answer shows feedback, the follow-up clip for that mistake
 // and a fresh question; the server grades and owns progress, so any device resumes in the same place.
 // A teacher's re-approved edit shows a notice; an answer sent against the old version reloads cleanly.
@@ -7,6 +8,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useApi } from '../../auth.jsx'
 import { Alert, Button, ProgressBar, Spinner } from '../../components/ui.jsx'
 import { plural } from '../../format.js'
+import { ClipFeed } from './ClipFeed.jsx'
 
 const STATUS_TEXT = { in_progress: 'In progress', complete: 'Complete', needs_review: 'Needs review' }
 const uiKey = (unitId) => `clipcademy-player-${unitId}`
@@ -17,29 +19,6 @@ function statusOf(p) {
   return p?.revision > 0 ? 'in_progress' : null
 }
 const finished = (p) => ['complete', 'needs_review'].includes(p?.remediation_state?.objective_status)
-
-function ClipPlayer({ clip, eyebrow, children }) {
-  const [failed, setFailed] = useState(false)
-  const [open, setOpen] = useState(false)
-  return (
-    <>
-      <p className="eyebrow">{eyebrow}</p>
-      <h1>{clip.title}</h1>
-      <div className="clip-frame">
-        <video data-testid="clip-video" src={clip.video_url} controls playsInline preload="auto" autoPlay
-          onError={() => { setFailed(true); setOpen(true) }}>
-          <track kind="captions" src={clip.captions_url} srcLang="en" label="English" default />
-        </video>
-      </div>
-      {failed && <p className="alert alert-warn" role="status">Clip unavailable. Read the transcript below, then carry on.</p>}
-      <details open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-        <summary>Transcript</summary>
-        <p>{clip.transcript}</p>
-      </details>
-      <div className="sticky-actions">{children}</div>
-    </>
-  )
-}
 
 function UpdateNotice({ update, onDismiss }) {
   const parts = [
@@ -221,13 +200,17 @@ function Question({ obj, p, u, go, ctx }) {
   )
 }
 
-function LessonClips({ obj, u, go }) {
-  const i = Math.min(u.clip ?? 0, obj.clips.length - 1)
+// Each clip that comes on screen counts as viewed for the teacher's progress table; failures don't interrupt watching.
+const viewClip = (ctx) => (clip) => {
+  const id = clip?.clip_id ?? clip?.variant_id
+  if (id) ctx.api.markClipViewed(ctx.unit.unit_id, id)
+}
+
+function LessonClips({ obj, u, go, ctx }) {
   return (
-    <ClipPlayer key={i} clip={obj.clips[i]} eyebrow={`${obj.label} · lesson clip ${i + 1} of ${obj.clips.length}`}>
-      {i < obj.clips.length - 1 && <Button variant="secondary" onClick={() => go({ clip: i + 1 })}>Next clip</Button>}
-      <Button onClick={() => go({ step: 'question' })}>Back to the question</Button>
-    </ClipPlayer>
+    <ClipFeed clips={obj.clips} name={`Lesson clips · ${obj.label}`} start={u.clip ?? 0}
+      endText="Let’s see what you remember" doneLabel="Back to the question"
+      onDone={() => go({ step: 'question' })} onIndex={(i) => go({ clip: i })} onView={viewClip(ctx)} />
   )
 }
 
@@ -248,11 +231,16 @@ function Feedback({ u, go }) {
   )
 }
 
-function Followup({ obj, u, go }) {
+function Followup({ obj, u, go, ctx }) {
   const r = u.last_result
   const clip = obj.followups?.[r?.next_video_request?.variant_id]
   const onward = <Button onClick={() => go({ step: 'question' })}>Now a new question</Button>
-  if (clip) return <ClipPlayer clip={clip} eyebrow={`${obj.label} · explanation`}>{onward}</ClipPlayer>
+  if (clip) {
+    return (
+      <ClipFeed clips={[clip]} kind="followup" name={`Explanation · ${obj.label}`} endText="Now a new question"
+        doneLabel="Now a new question" onDone={() => go({ step: 'question' })} onView={viewClip(ctx)} />
+    )
+  }
   return (
     <>
       <p className="eyebrow">{obj.label} · explanation</p>

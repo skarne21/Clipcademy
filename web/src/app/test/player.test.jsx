@@ -1,7 +1,7 @@
 // US-69 and US-71: the student player — question first, follow-up clip and new question on a mistake, progress on
 // the server, and a notice when the teacher updates the unit.
 import { describe, expect, it } from 'vitest'
-import { fireEvent, screen, within } from '@testing-library/react'
+import { screen, within } from '@testing-library/react'
 import { seededServer, setup } from './helpers.jsx'
 
 function open() {
@@ -105,16 +105,7 @@ describe('player (US-69)', () => {
     expect(await screen.findByRole('button', { name: /^C\b/ })).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getByRole('button', { name: 'Guessed' })).toHaveAttribute('aria-pressed', 'true')
   })
-
-  it('falls back to the transcript when a clip fails to load', async () => {
-    const { server, student, path } = open()
-    const { user } = setup({ path, server, signIn: student.user_id })
-    await user.click(await screen.findByRole('button', { name: 'Start the first question' }))
-    await user.click(await screen.findByRole('button', { name: /Watch the lesson clip/ }))
-    fireEvent.error(await screen.findByTestId('clip-video'))
-    expect(await screen.findByText('Clip unavailable. Read the transcript below, then carry on.')).toBeInTheDocument()
-    expect(screen.getByText(/Meet DNA polymerase/).closest('details')).toHaveAttribute('open')
-  })
+  // A clip that fails to load is covered with the feed in feed.test.jsx (US-87).
 })
 
 describe('teacher updates (US-71)', () => {

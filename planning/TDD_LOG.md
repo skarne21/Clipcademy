@@ -453,3 +453,19 @@ speaks the backend's wire format, so screen tests go through the same translatio
 | `account_mail.py` links to the React routes | `test_account_mail` expected `/app.html#/verify?token=…`, got the old page | 320 backend tests pass | — |
 | Client adapter and backend-format mock | 49 of 146 Vitest tests failed after the swap | 151 pass (34 in `api.test.js` pin paths, bodies and translated errors) | Verify no longer signs in (the screen now says "Email confirmed" and links to sign in); reject needs a reviewer name; the backend has no Premium backgrounds; the delete dialog was asking for a password the server never checked, so it now asks for the email |
 | e2e on the real server | Failed on "In progress" after a reload, and on two expected 401/404 responses that Chrome logs as console errors | Passes on the real server (`learning/e2e_server.py`) and on the mock | The offline pipeline's one-question topic completes on the first answer; the e2e now checks failed responses by path and allows only the known ones |
+
+## Final refresh: TikTok-style swipe feed in the React player (US-85 to US-87)
+
+The React player showed one clip at a time with "Next clip" buttons; the Alpha study app's full-screen swipe feed
+(`web/src/main.js`) was never ported. Issues [#155](https://github.com/skarne21/Clipcademy/issues/155),
+[#156](https://github.com/skarne21/Clipcademy/issues/156) and [#157](https://github.com/skarne21/Clipcademy/issues/157)
+hold the stories; `web/src/app/test/feed.test.jsx` holds their tests.
+
+| Step | Red | Green | What the tests caught |
+|---|---|---|---|
+| Feed tests with a fake IntersectionObserver and media stubs (`test/fakes.js`) | 17 of 17 failed: no feed dialog | 17 pass with `ClipFeed.jsx`; the 8 player tests still pass | The old transcript-fallback test moved into the feed's in-slide fallback |
+| Browser check at 375 × 812 | Clips already carry burned-in word captions, and the on-by-default caption track sat under the bottom button | The caption test now expects the track off by default (as in the Alpha feed), then passes; cues are lifted above the bottom bar when turned on | — |
+
+In the browser (mock mode) a real swipe snapped one clip, the next clip played and the previous paused, both clip
+views reached the server, clips auto-advanced to the question, and on a 1280 × 800 laptop the frame filled the
+height, centred, with arrow keys moving between clips. 167 Vitest tests pass and the production build succeeds.

@@ -1157,6 +1157,53 @@ Acceptance criteria:
 
 Evidence: planning/UX_REVIEW.md
 
+### US-85: Watch lesson clips in a full-screen swipe feed
+
+> As a student, I want the lesson clips to fill my phone or laptop screen as a vertical feed I swipe, scroll or arrow through, one clip at a time, so that watching feels like the short videos I already watch, not a video stuck in a web page.
+
+Requirement R3 · Hypotheses H1, H3 · Owner Team Member B (screens) · Status **in progress** · GitHub issue [#155](https://github.com/skarne21/Clipcademy/issues/155)
+
+Acceptance criteria:
+
+1. "Stuck? Watch the lesson clip" opens a full-screen black feed with one 9:16 clip per screen; on a laptop the clip fills the screen height, centred.
+2. Swiping or scrolling snaps exactly one clip at a time; the Down arrow, Page Down and a "Next clip" button do the same on a laptop, and Up goes back.
+3. The top shows a progress segment per clip and "Clip n of N"; the first clip shows a swipe hint until the student moves.
+4. "Back to the question" and Escape return to the question with the chosen answer and confidence kept, and a refresh reopens the same clip.
+5. Each clip that comes on screen is recorded as viewed once, so the teacher's progress counts it.
+
+Evidence: web/src/app/test/feed.test.jsx
+
+### US-86: Have the feed move on by itself
+
+> As a student, I want the next clip to start when one ends, and the question to open when I pass the last clip, so that I can watch hands-free and land back on the question.
+
+Requirement R3 · Hypotheses H1, H3 · Owner Team Member B (screens) · Status **in progress** · GitHub issue [#156](https://github.com/skarne21/Clipcademy/issues/156)
+
+Acceptance criteria:
+
+1. When a clip ends, the feed moves to the next clip after a short beat unless the student already moved; with reduced motion it jumps without animating.
+2. After the last lesson clip an end card says "Let's see what you remember"; reaching it (by swiping or by itself) opens the question.
+3. The follow-up clip after a mistake plays in the same feed, and passing it opens the new question.
+4. Only the clip on screen plays; the others pause, and the clip pauses while the tab is hidden.
+
+Evidence: web/src/app/test/feed.test.jsx
+
+### US-87: Control sound, captions and transcript in the feed
+
+> As a student, I want clips to start muted with one tap for sound, tap to pause, and side buttons for replay, captions and the transcript, so that I can watch in class or on the bus and still follow every word.
+
+Requirement R3 · Hypotheses H1, H3 · Owner Team Member B (screens) · Status **in progress** · GitHub issue [#157](https://github.com/skarne21/Clipcademy/issues/157)
+
+Acceptance criteria:
+
+1. Clips autoplay muted with a "Tap for sound" button; once sound is on it stays on for later clips in this browser session.
+2. Tapping the clip pauses or resumes it; Replay restarts it from the beginning.
+3. Clips have burned-in word captions, so the caption track is off by default; the Captions button turns it on or off above the bottom bar, shows its state, and the choice is remembered.
+4. The Transcript button opens the clip's transcript over the feed and pauses it; closing resumes playback.
+5. A clip that fails to load says "Clip unavailable. Read the transcript below, then carry on.", shows the transcript and a Retry button, and the rest of the feed still works.
+
+Evidence: web/src/app/test/feed.test.jsx
+
 ## 3. Coverage of planned Alpha functionality
 
 | Alpha functionality (Team_Spec, notes.md) | Stories |
@@ -1192,5 +1239,6 @@ Evidence: planning/UX_REVIEW.md
 | Member B: recovery and clip-unavailable fallback, draft review, showcase, release gate, pilot documents | US-56, US-57, US-58, US-59, US-60 |
 | Teacher view of class progress, mistakes, confidence and anonymous students | US-61 |
 | Final refresh, Member B: React app, accounts, classes and units, outline, pickers, player, walkthrough, feedback, Premium, PWA | US-62, US-63, US-64, US-65, US-66, US-67, US-68, US-69, US-70, US-71, US-72, US-73, US-74, US-75, US-76, US-77, US-78, US-79, US-80, US-81, US-82, US-83, US-84 |
+| Final refresh: TikTok-style swipe feed in the React player (ported from the Alpha feed) | US-85, US-86, US-87 |
 
-Totals: 9 requirements, 79 user stories (51 built, 27 in progress, 1 proposed), 258 acceptance criteria. One GitHub issue per story, labelled `user-story`, its area, its status, and its requirement.
+Totals: 9 requirements, 82 user stories (51 built, 30 in progress, 1 proposed), 272 acceptance criteria. One GitHub issue per story, labelled `user-story`, its area, its status, and its requirement.

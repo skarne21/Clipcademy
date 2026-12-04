@@ -3,6 +3,7 @@ acceptance criteria, the written document, and the GitHub issues.
 
     python3 planning/user_stories.py              # write planning/USER_STORIES.md
     python3 planning/user_stories.py --issues     # also create the GitHub issues (needs `gh auth login`)
+    python3 planning/user_stories.py --issues --only US-85,US-86   # just those stories' issues
 
 It reads, and never changes, the MVP hypothesis and validation work in Context/validation-plan.md:
 each story names the hypothesis (H1 usability, H2 recall gain, H3 voluntary use) it serves.
@@ -663,6 +664,35 @@ STORIES = [
      'we fix confusion before launch', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
      ['planning/UX_REVIEW.md lists findings from walking both flows, each with a fix or an issue.'],
      'planning/UX_REVIEW.md'),
+    ('US-85', 'Watch lesson clips in a full-screen swipe feed', 'student',
+     'the lesson clips to fill my phone or laptop screen as a vertical feed I swipe, scroll or arrow through, one clip at a time',
+     'watching feels like the short videos I already watch, not a video stuck in a web page', 'R3', ['H1', 'H3'], 'student',
+     'Team Member B (screens)', 'in progress',
+     ['"Stuck? Watch the lesson clip" opens a full-screen black feed with one 9:16 clip per screen; on a laptop the clip fills the screen height, centred.',
+      'Swiping or scrolling snaps exactly one clip at a time; the Down arrow, Page Down and a "Next clip" button do the same on a laptop, and Up goes back.',
+      'The top shows a progress segment per clip and "Clip n of N"; the first clip shows a swipe hint until the student moves.',
+      '"Back to the question" and Escape return to the question with the chosen answer and confidence kept, and a refresh reopens the same clip.',
+      'Each clip that comes on screen is recorded as viewed once, so the teacher\'s progress counts it.'],
+     'web/src/app/test/feed.test.jsx'),
+    ('US-86', 'Have the feed move on by itself', 'student',
+     'the next clip to start when one ends, and the question to open when I pass the last clip',
+     'I can watch hands-free and land back on the question', 'R3', ['H1', 'H3'], 'student',
+     'Team Member B (screens)', 'in progress',
+     ['When a clip ends, the feed moves to the next clip after a short beat unless the student already moved; with reduced motion it jumps without animating.',
+      'After the last lesson clip an end card says "Let\'s see what you remember"; reaching it (by swiping or by itself) opens the question.',
+      'The follow-up clip after a mistake plays in the same feed, and passing it opens the new question.',
+      'Only the clip on screen plays; the others pause, and the clip pauses while the tab is hidden.'],
+     'web/src/app/test/feed.test.jsx'),
+    ('US-87', 'Control sound, captions and transcript in the feed', 'student',
+     'clips to start muted with one tap for sound, tap to pause, and side buttons for replay, captions and the transcript',
+     'I can watch in class or on the bus and still follow every word', 'R3', ['H1', 'H3'], 'student',
+     'Team Member B (screens)', 'in progress',
+     ['Clips autoplay muted with a "Tap for sound" button; once sound is on it stays on for later clips in this browser session.',
+      'Tapping the clip pauses or resumes it; Replay restarts it from the beginning.',
+      'Clips have burned-in word captions, so the caption track is off by default; the Captions button turns it on or off above the bottom bar, shows its state, and the choice is remembered.',
+      'The Transcript button opens the clip\'s transcript over the feed and pauses it; closing resumes playback.',
+      'A clip that fails to load says "Clip unavailable. Read the transcript below, then carry on.", shows the transcript and a Retry button, and the rest of the feed still works.'],
+     'web/src/app/test/feed.test.jsx'),
 ]
 
 AREA_LABELS = {'student': 'area: student app', 'ai': 'area: AI', 'content': 'area: content & video',
@@ -757,6 +787,7 @@ def markdown():
         ('Member B: recovery and clip-unavailable fallback, draft review, showcase, release gate, pilot documents', 'US-56, US-57, US-58, US-59, US-60'),
         ('Teacher view of class progress, mistakes, confidence and anonymous students', 'US-61'),
         ('Final refresh, Member B: React app, accounts, classes and units, outline, pickers, player, walkthrough, feedback, Premium, PWA', 'US-62, US-63, US-64, US-65, US-66, US-67, US-68, US-69, US-70, US-71, US-72, US-73, US-74, US-75, US-76, US-77, US-78, US-79, US-80, US-81, US-82, US-83, US-84'),
+        ('Final refresh: TikTok-style swipe feed in the React player (ported from the Alpha feed)', 'US-85, US-86, US-87'),
     ]
     out += [f'| {a} | {b} |' for a, b in coverage]
     covered = {x.strip() for _, b in coverage for x in b.split(',')}
@@ -773,7 +804,8 @@ def gh(*args, input_text=None):
     return subprocess.run(['gh', *args, '--repo', REPO], input=input_text, text=True, capture_output=True, check=True).stdout
 
 
-def create_issues():
+def create_issues(only=()):
+    """Create the missing issues; with `only`, just those story IDs."""
     labels = {'user-story': '1D76DB'} | {v: 'C5DEF5' for v in AREA_LABELS.values()} | \
              {v: 'BFD4F2' for v in STATUS_LABELS.values()} | {r[0]: 'FBCA04' for r in REQUIREMENTS}
     existing_labels = {l['name'] for l in json.loads(gh('label', 'list', '--limit', '200', '--json', 'name'))}
@@ -782,6 +814,8 @@ def create_issues():
             gh('label', 'create', name, '--color', color)
     titles = {i['title'] for i in json.loads(gh('issue', 'list', '--state', 'all', '--limit', '500', '--json', 'title'))}
     for s in STORIES:
+        if only and s[0] not in only:
+            continue
         title = f'{s[0]}: {s[1]}'
         if title in titles:
             print('exists ', title)
@@ -796,4 +830,6 @@ if __name__ == '__main__':
     (HERE / 'USER_STORIES.md').write_text(markdown(), encoding='utf-8')
     print(f'wrote planning/USER_STORIES.md: {len(STORIES)} stories')
     if '--issues' in sys.argv:
-        create_issues()
+        # --only US-85,US-86 creates just those stories' issues
+        only = sys.argv[sys.argv.index('--only') + 1].split(',') if '--only' in sys.argv else ()
+        create_issues(only)
