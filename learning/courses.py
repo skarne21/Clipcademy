@@ -1752,7 +1752,8 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
                     objective['label'] = title.strip()
             topic_cap = metadata['topic_cap'] = len(objectives)
             metadata.update(approved_breakdown=breakdown, approved_sources=approved['sources'])
-        store.record_edge_event(edge_client_key(environ), 'teacher_generate', 3, 3600, 'GENERATION_RATE_LIMIT')
+        # The hourly limit counts only attempts that pass the checks below (they make no provider calls), so a
+        # server that isn't set up yet doesn't use up the teacher's allowance.
         if worker is not None and hasattr(worker.pipeline, 'preflight'):
             try:
                 metadata.update(worker.pipeline.preflight({**course, 'topic_cap': topic_cap},
@@ -1762,6 +1763,7 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
                           type(err).__name__)
                 raise HttpError(503, 'generation', 'generation checks failed; review the server setup and try again',
                                 code='PREFLIGHT_FAILED')
+        store.record_edge_event(edge_client_key(environ), 'teacher_generate', 3, 600, 'GENERATION_RATE_LIMIT')
         job = store.create_job(course['course_id'], metadata=metadata)
         if approved:
             store.x('DELETE FROM generation_outlines WHERE course_id=?', (course_id,))
@@ -2252,6 +2254,8 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
             if not account_store.verify_email(token):
                 raise HttpError(400, 'token', 'verification link is invalid or expired', code='TOKEN_INVALID')
             return 200, {'verified': True}
+        if parts == ['accounts', 'verify', 'resend'] and method == 'POST':
+            return 202, account_store.resend_verification(read_json(environ).get('email'))
         if parts == ['accounts', 'password-reset'] and method == 'POST':
             account_store.request_password_reset(read_json(environ).get('email'))
             return 202, {'accepted': True}

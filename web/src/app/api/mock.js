@@ -12,7 +12,7 @@ import { BACKGROUNDS, CHARACTERS, STYLES } from '../sample/catalog.js'
 import { SAMPLE_KEY, SAMPLE_OBJECTIVES, SAMPLE_OUTLINE_TOPICS } from '../sample/unit.js'
 
 const STORAGE_KEY = 'clipcademy-mock-v2'
-export const PROPOSED = ['POST /accounts/verify/resend', 'PATCH /teacher/classes/:id']
+export const PROPOSED = ['PATCH /teacher/classes/:id']
 const PUBLIC = new Set(['POST /accounts', 'POST /accounts/verify', 'POST /accounts/verify/resend', 'POST /accounts/session',
   'POST /accounts/session/verify', 'POST /accounts/password-reset', 'POST /accounts/password-reset/confirm',
   'POST /feedback', 'POST /waitlist'])
@@ -267,13 +267,15 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
     return [202, { accepted: true }]
   })
   on('POST', '/accounts/verify', ({ body }) => {
-    const t = state.tokens.find((x) => x.token === body.token && x.purpose === 'verify' && !x.used)
-    if (!t) fail(400, 'token', 'verification link is invalid or expired', 'TOKEN_INVALID')
+    // Like the backend, an unexpired link confirms again (mail scanners open links before the person does).
+    const t = state.tokens.find((x) => x.token === body.token && x.purpose === 'verify')
+    const user = t && state.users.find((u) => u.user_id === t.user_id)
+    if (!user) fail(400, 'token', 'verification link is invalid or expired', 'TOKEN_INVALID')
     t.used = true
-    state.users.find((u) => u.user_id === t.user_id).verified = true
+    user.verified = true
     return [200, { verified: true }]
   })
-  on('POST', '/accounts/verify/resend', ({ body }) => { // PROPOSED
+  on('POST', '/accounts/verify/resend', ({ body }) => {
     const user = state.users.find((u) => u.email === text(body.email).toLowerCase() && !u.verified)
     if (user) issue(user, 'verify')
     return [202, { accepted: true }]

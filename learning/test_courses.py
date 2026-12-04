@@ -420,7 +420,7 @@ class Jobs(Platform):
         self.assertEqual(call(self.app, 'POST', path, {}, AUTH)[0], 202)
         self.assertEqual(call(self.app, 'POST', path, {}, AUTH)[0], 409)
 
-    def test_generation_route_has_a_per_ip_edge_limit_across_courses(self):
+    def test_generation_route_has_a_ten_minute_per_ip_limit_across_courses(self):
         for i in range(3):
             course = self.new_course(f'Generate limit {i}')
             self.upload(course['course_id'], 'notes.txt', b'notes')
@@ -430,6 +430,18 @@ class Jobs(Platform):
         status, _, body = call(self.app, 'POST', f"/teacher/courses/{course['course_id']}/generate", {}, AUTH)
         self.assertEqual(status, 429)
         self.assertEqual(body['error']['code'], 'GENERATION_RATE_LIMIT')
+        self.assertEqual(body['error']['retry_after_seconds'], 600)
+
+    def test_failed_generation_checks_do_not_use_up_the_hourly_limit(self):
+        course = self.new_course()
+        self.upload(course['course_id'], 'notes.txt', b'notes')
+        path = f"/teacher/courses/{course['course_id']}/generate"
+        self.pipeline.preflight = lambda *args: (_ for _ in ()).throw(RuntimeError('server not set up yet'))
+        for _ in range(3):
+            self.assertEqual(call(self.app, 'POST', path, {}, AUTH)[0], 503)
+        self.pipeline.preflight = lambda *args: {}
+        status, _, body = call(self.app, 'POST', path, {}, AUTH)
+        self.assertEqual(status, 202, body)
 
     def test_job_makes_clips_and_questions_live_for_the_class(self):
         # The helper publishes the generated draft before checking the student-visible class.

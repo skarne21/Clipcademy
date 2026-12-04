@@ -75,7 +75,6 @@ What the app needs from the backend and doesn't get yet. Each row is worked arou
 
 | Gap | Client today | Ask |
 |---|---|---|
-| Resend a verification email | Calls `POST /accounts/verify/resend {email}` (404 today, error ignored) | Add it; answer `202` whether or not the account exists |
 | Rename a class | Calls `PATCH /teacher/classes/{id} {name}` (404 today) | Add it |
 | Walkthrough seen | Kept in this browser's localStorage; also calls `POST /accounts/me/tours {tour}` (404 today) | Store `tours_seen` on the account and return it from `GET /accounts/me` |
 | Unconfirmed email at sign-in | `401 SIGNIN_FAILED` is the same as a wrong password, so the sign-in error always adds "Just signed up? Confirm your email first." plus a resend button | Optional: a distinct code only after the password matches |

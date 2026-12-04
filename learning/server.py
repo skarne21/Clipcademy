@@ -39,6 +39,26 @@ def unquote_env(env=os.environ):
             env[name] = env[name].strip().strip('"\'')
 
 
+def client_address(app, trusted_proxies):
+    """Behind a reverse proxy (Caddy on the VM), every request comes from the proxy's address, so per-visitor limits
+    would be shared by everyone. For requests from a listed proxy, use the visitor address the proxy appended last
+    to X-Forwarded-For; anything earlier in that header was sent by the visitor and can't be trusted."""
+    trusted = set(trusted_proxies)
+    if not trusted:
+        return app
+
+    def wrapped(environ, start_response):
+        if environ.get('REMOTE_ADDR') in trusted:
+            forwarded = [part.strip() for part in environ.get('HTTP_X_FORWARDED_FOR', '').split(',') if part.strip()]
+            if forwarded:
+                environ['REMOTE_ADDR'] = forwarded[-1]
+        return app(environ, start_response)
+
+    if hasattr(app, 'worker'):
+        wrapped.worker = app.worker
+    return wrapped
+
+
 def _env_list(name, default=''):
     return [v.strip() for v in os.environ.get(name, default).split(',') if v.strip()]
 
@@ -95,7 +115,7 @@ def make_server_app(data_dir, web_dist, teacher_token, pipeline=None, start_work
         return study(environ, start_response)
 
     application.worker = worker
-    return application
+    return client_address(application, _env_list('CLIPCADEMY_TRUSTED_PROXIES'))
 
 
 _app = None

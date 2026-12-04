@@ -97,14 +97,16 @@ describe('accounts (US-62 to US-66)', () => {
     expect(server.outbox.filter((m) => m.purpose === 'verify')).toHaveLength(1)
   })
 
-  it('blocks sign-in until the email is verified; the link confirms it once and does not sign in', async () => {
+  it('blocks sign-in until the email is verified; the link confirms it, again if reopened, and does not sign in', async () => {
     const { server, api } = fresh()
     await api.signUp({ email: 'a@virginia.edu', password: 'correct horse', display_name: 'A', role: 'student' })
     await expect(api.signIn({ email: 'a@virginia.edu', password: 'correct horse' })).rejects.toMatchObject({ status: 401, code: 'INVALID_CREDENTIALS' })
     const { token } = server.outbox.at(-1)
     await expect(api.verifyEmail(token)).resolves.toEqual({ verified: true })
     await expect(api.me()).rejects.toMatchObject({ status: 401 })
-    await expect(api.verifyEmail(token)).rejects.toMatchObject({ code: 'TOKEN_INVALID', message: 'This link has expired or was already used.' })
+    // A mail scanner may open the link first; the person's own click still confirms.
+    await expect(api.verifyEmail(token)).resolves.toEqual({ verified: true })
+    await expect(api.verifyEmail('bogus')).rejects.toMatchObject({ code: 'TOKEN_INVALID', message: 'This link has expired or was already used.' })
   })
 
   it('asks for an emailed code on a new device and remembers the device afterwards', async () => {

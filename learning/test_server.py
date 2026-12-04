@@ -41,6 +41,32 @@ class OneServer(unittest.TestCase):
         status, headers, _ = call(self.app, 'GET', '/assets/app.js')
         self.assertEqual((status, headers['Content-Type'].split(';')[0]), (200, 'text/javascript'))
 
+    def test_behind_a_trusted_proxy_each_visitor_keeps_their_own_address(self):
+        import server
+        seen = []
+        app = server.client_address(lambda env, start: seen.append(env['REMOTE_ADDR']) or [b''], ['172.17.0.1'])
+        for remote, forwarded in [('172.17.0.1', '203.0.113.7'),
+                                  ('172.17.0.1', '198.51.100.1, 203.0.113.8'),  # the proxy appends the real one last
+                                  ('172.17.0.1', None),
+                                  ('198.51.100.9', '203.0.113.9')]:  # not the proxy: a forged header is ignored
+            env = {'REMOTE_ADDR': remote}
+            if forwarded:
+                env['HTTP_X_FORWARDED_FOR'] = forwarded
+            app(env, None)
+        self.assertEqual(seen, ['203.0.113.7', '203.0.113.8', '172.17.0.1', '198.51.100.9'])
+
+    def test_sign_in_limits_apply_per_visitor_behind_the_proxy(self):
+        import server
+        from unittest import mock
+        with mock.patch.dict(os.environ, {'CLIPCADEMY_TRUSTED_PROXIES': '127.0.0.1'}):
+            app = server.make_server_app(data_dir=self.tmp / 'proxied', web_dist=self.tmp / 'dist',
+                                         teacher_token=TOKEN, pipeline=FakePipeline(), start_worker=False)
+        via_proxy = lambda env, start: app({**env, 'REMOTE_ADDR': '127.0.0.1'}, start)  # Caddy on the same host
+        guess = lambda visitor: call(via_proxy, 'POST', '/teacher/session', {'password': 'wrong'},
+                                     headers={'X-Forwarded-For': visitor})[0]
+        self.assertEqual([guess('203.0.113.7') for _ in range(6)][-1], 429)
+        self.assertEqual(guess('203.0.113.8'), 401)
+
     def test_static_paths_cannot_escape_dist(self):
         (self.tmp / 'secret.txt').write_text('no', encoding='utf-8')
         for path in ('/../secret.txt', '/assets/../../secret.txt', '/missing.js'):

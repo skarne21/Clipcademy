@@ -232,15 +232,32 @@ class AccountStore:
             return False
         digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
         current = _utc(now)
+        # Opening an unexpired link again still confirms: mail scanners (Microsoft Safe Links) open it before the person
+        # does. Confirming is idempotent, so unlike a reset link it doesn't need to be single-use.
         with self.lock, self.db:
-            row = self.db.execute("SELECT user_id FROM account_tokens WHERE token_hash=? AND purpose='verify' "
-                                  "AND used_at IS NULL AND expires_at > ?", (digest, current)).fetchone()
+            row = self.db.execute("SELECT t.user_id, t.used_at FROM account_tokens t JOIN users u ON u.user_id=t.user_id "
+                                  "WHERE t.token_hash=? AND t.purpose='verify' AND t.expires_at > ? "
+                                  "AND u.deleted_at IS NULL", (digest, current)).fetchone()
             if not row:
                 return False
-            self.db.execute("UPDATE account_tokens SET used_at=? WHERE token_hash=?", (current, digest))
-            self.db.execute("UPDATE users SET verified_at=? WHERE user_id=? AND deleted_at IS NULL",
+            if row["used_at"] is None:
+                self.db.execute("UPDATE account_tokens SET used_at=? WHERE token_hash=?", (current, digest))
+            self.db.execute("UPDATE users SET verified_at=COALESCE(verified_at, ?) WHERE user_id=?",
                             (current, row["user_id"]))
             return True
+
+    def resend_verification(self, email):
+        """Email a fresh link to an unconfirmed account; the answer never says whether the account exists."""
+        try:
+            email = normalize_uva_email(email)
+        except ValueError:
+            return {"accepted": True}
+        with self.lock:
+            user = self.db.execute("SELECT user_id FROM users WHERE email=? AND verified_at IS NULL "
+                                   "AND deleted_at IS NULL", (email,)).fetchone()
+        if user:
+            self._issue_token(user["user_id"], email, "verify", timedelta(hours=24))
+        return {"accepted": True}
 
     def request_password_reset(self, email):
         try:

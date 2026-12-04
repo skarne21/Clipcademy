@@ -81,6 +81,72 @@ Any host that runs a Docker image **and** gives it a persistent disk works:
 
 **Why not PythonAnywhere:** the free plan can't run Node or Chrome, so it can't render. You can keep the old PythonAnywhere site for the biology study and run this container for the course platform.
 
+### A VM behind Caddy (how clipcademy.me runs)
+
+An Azure for Students VM (Ubuntu 24.04, 2 vCPU / 4 GB, static public IP), Docker for the app and
+[Caddy](https://caddyserver.com) in front of it for automatic HTTPS. The same steps work on any Ubuntu VM.
+
+1. **DNS:** an `A` record for `@` pointing at the VM's IP (delete any GitHub Pages `A` records) and a `www` CNAME
+   to the bare domain.
+2. **Firewall:** allow inbound TCP `80,443` (destination ports) and SSH. Port 8000 stays closed; Caddy reaches the
+   app on `127.0.0.1`.
+3. **Settings file** `~/clipcademy.env` on the VM, one `KEY=value` per line and **no quotes**: `docker --env-file`
+   keeps quotes as part of the value. Besides the provider keys and the email settings below, set:
+   - `CLIPCADEMY_PUBLIC_URL=https://your.domain` and
+     `CLIPCADEMY_ALLOWED_ORIGINS=https://your.domain,https://www.your.domain`;
+   - `CLIPCADEMY_ADMIN_TOKEN` (`openssl rand -hex 24`);
+   - `CLIPCADEMY_TRUSTED_PROXIES=172.17.0.1`: Caddy reaches the container through Docker's bridge, so without
+     this every visitor looks like `172.17.0.1` and they all share one set of sign-in and generation limits.
+     For requests from a listed proxy the app uses the last `X-Forwarded-For` address, which Caddy sets.
+4. **Code:** copy the working tree from your machine (no need for the VM to reach a private repo):
+   `rsync -az -e "ssh -i KEY.pem" --exclude .git --exclude node_modules --exclude .env --exclude /data ./ azureuser@IP:~/clipcademy/`
+   (macOS's rsync has no `--info=progress2`; use `--stats`). Add the other excludes from `.dockerignore` to keep
+   the copy small, anchored with a leading `/` so `learning/data` is still copied.
+5. **Install, build, run:**
+
+   ```sh
+   sudo apt-get update && sudo apt-get install -y docker.io caddy
+   sudo docker build -t clipcademy ~/clipcademy
+   sudo docker run -d --name clipcademy --restart unless-stopped -p 127.0.0.1:8000:8000 \
+     -v clipcademy-data:/data --env-file ~/clipcademy.env clipcademy
+   ```
+
+6. **HTTPS** in `/etc/caddy/Caddyfile`, then `sudo systemctl reload caddy`:
+
+   ```
+   your.domain {
+   	redir / /app.html
+   	reverse_proxy 127.0.0.1:8000
+   }
+   www.your.domain {
+   	redir https://your.domain{uri} permanent
+   }
+   ```
+
+7. **Record the source-check evaluation** on the new database. Clip generation refuses to start
+   (`PREFLIGHT_FAILED`, logged as `generation_preflight_failed … RuntimeError`) until `eval_runs` holds a passing
+   run for the exact model and prompt versions (see `video/course/EVALUATION.md`). It makes no provider calls:
+
+   ```sh
+   sudo docker exec -w /app clipcademy python3 video/course/eval_source.py \
+     video/course/eval/biology-lectures-19-22-golden-v1.json --db /data/courses.db \
+     --model-id gemini-3.8-flash --prompt-version v2.1-2026-11-19+v2.1-2026-11-19 \
+     --release-id biology-L19-L22-source-check-v1
+   ```
+
+**Updating:** rsync again, then rebuild and replace the container. The `clipcademy-data` volume keeps accounts,
+classes and videos. Changing `~/clipcademy.env` also needs the container replaced, because `docker restart`
+keeps the old environment.
+
+```sh
+sudo docker build -t clipcademy ~/clipcademy && sudo docker rm -f clipcademy && sudo docker run -d --name clipcademy \
+  --restart unless-stopped -p 127.0.0.1:8000:8000 -v clipcademy-data:/data --env-file ~/clipcademy.env clipcademy
+```
+
+**Cost:** the cheapest 4 GB size offered to student subscriptions was about $59/month, so $100 of credit lasts
+under two months if the VM runs all the time. Stop the VM (or use Auto-shutdown) between uses; a static IP keeps
+the address.
+
 ## What a customer does
 
 1. **Teacher:** opens the home page (`/`), signs in with the teacher password and creates a course.
@@ -154,7 +220,12 @@ production, [Mailjet Free](https://www.mailjet.com/pricing/) includes SMTP deliv
 day and 6,000 per month.
 
 1. Create a Mailjet Free account and [validate a sender address or domain](https://documentation.mailjet.com/hc/en-us/articles/37251169295003--Quick-Start-with-Mailjet).
-   Use an address you control and have permission to send from.
+   Use an address you control and have permission to send from. For a `no-reply@` address, add the domain under
+   **Account settings → Domains and senders**, publish its ownership TXT record plus SPF and DKIM (and a DMARC
+   record such as `v=DMARC1; p=none;` at `_dmarc`), and make sure the domain shows **Active**, not **Pending**.
+   While it is Pending, Mailjet accepts mail over SMTP (`250 OK queued`) and then sends nothing: the app logs no
+   error and Mailjet's counters stay at 0. A domain keeps exactly one SPF record; Namecheap's "Email Forwarding"
+   mail setting adds a second one, so switch it to "No Email Service".
 2. In Mailjet, open **Account settings → SMTP and SEND API settings** to get the API key and secret key.
 3. Set the following values in your host's deployment environment and restart ClipCademy.
 
@@ -164,8 +235,10 @@ day and 6,000 per month.
 - `CLIPCADEMY_MAILJET_API_KEY` and `CLIPCADEMY_MAILJET_SECRET_KEY` with the Mailjet SMTP credentials
 
 The deployment host must allow outbound SMTP on port 587. Mailjet delivery uses STARTTLS and disables open and
-click tracking. The email links open `/verify#token=…` and `/reset-password#token=…`. The React pages read the
-fragment and submit the token to the account API.
+click tracking. The email links open `/app.html#/verify?token=…` and `/app.html#/reset?token=…`; the React pages
+submit the token to the account API. A confirmation link still confirms if opened again before it expires,
+because UVA's mail (Microsoft Safe Links) opens links before the person does; reset links stay single-use. New
+sending domains can take a few minutes to reach Microsoft 365 inboxes while they are scanned.
 
 Existing AWS SES deployments can use `CLIPCADEMY_EMAIL_MODE=ses` with `CLIPCADEMY_PUBLIC_URL`,
 `CLIPCADEMY_SES_REGION`, `CLIPCADEMY_SES_FROM`, `CLIPCADEMY_SES_SMTP_USER`, and

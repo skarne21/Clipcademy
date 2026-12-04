@@ -78,13 +78,29 @@ class AccountStoreTests(unittest.TestCase):
             self.store.record_signin_failure(' USER@VIRGINIA.EDU ', f'client-{i}')
         self.assertTrue(self.store.signin_limited('user@virginia.edu', 'another-client'))
 
-    def test_signup_returns_single_use_hashed_verification_token(self):
+    def test_signup_returns_hashed_verification_token(self):
         result = self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student')
         token = self.store.last_local_email()['token']
         self.assertNotEqual(result.get('verification_token'), token)
         self.assertTrue(self.store.verify_email(token))
-        self.assertFalse(self.store.verify_email(token))
         self.assertIsNotNone(self.store.user_by_email('student@virginia.edu')['verified_at'])
+
+    def test_opening_a_verification_link_again_still_confirms_until_it_expires(self):
+        # Mail scanners (Microsoft Safe Links) open links before the person does; a second open must not say "expired".
+        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student')
+        token = self.store.last_local_email()['token']
+        self.assertTrue(self.store.verify_email(token, now='2026-01-01T00:00:00Z'))
+        first = self.store.user_by_email('student@virginia.edu')['verified_at']
+        self.assertTrue(self.store.verify_email(token, now='2026-01-01T00:05:00Z'))
+        self.assertEqual(self.store.user_by_email('student@virginia.edu')['verified_at'], first)
+        self.assertFalse(self.store.verify_email(token, now='2999-01-01T00:00:00Z'))
+
+    def test_verification_link_of_a_deleted_account_does_not_confirm(self):
+        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student')
+        token = self.store.last_local_email()['token']
+        self.assertTrue(self.store.verify_email(token))
+        self.store.db.execute("UPDATE users SET deleted_at='2026-01-01T00:00:00Z'")
+        self.assertFalse(self.store.verify_email(token))
 
     def test_verification_token_expires_and_duplicate_signup_is_indistinguishable(self):
         self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student')
@@ -193,6 +209,24 @@ class AccountApiTests(unittest.TestCase):
         token = self.store.last_local_email()['token']
         status, _, response = self.call('POST', '/accounts/verify', {'token': token})
         self.assertEqual((status, response['verified']), (200, True))
+
+    def test_resend_verification_emails_a_new_link_only_to_unverified_accounts(self):
+        mail = Path(self.temp.name) / 'mail'
+        body = {'email': 'student@virginia.edu', 'password': 'a sufficiently long password',
+                'display_name': 'Student One', 'role': 'student'}
+        self.call('POST', '/accounts', body)
+        first = self.store.last_local_email()['token']
+        status, _, response = self.call('POST', '/accounts/verify/resend', {'email': 'Student@Virginia.edu'})
+        self.assertEqual((status, response), (202, {'accepted': True}))
+        fresh = self.store.last_local_email()
+        self.assertEqual((fresh['purpose'], fresh['to']), ('verify', 'student@virginia.edu'))
+        self.assertNotEqual(fresh['token'], first)
+        self.assertTrue(self.store.verify_email(fresh['token']))
+        sent = len(list(mail.glob('*.json')))
+        for email in ('student@virginia.edu', 'missing@virginia.edu', 'not-an-email', None):
+            self.assertEqual(self.call('POST', '/accounts/verify/resend', {'email': email})[:3:2],
+                             (202, {'accepted': True}))
+        self.assertEqual(len(list(mail.glob('*.json'))), sent)
 
     def test_unverified_signin_fails_and_signup_does_not_disclose_duplicates(self):
         body = {'email': 'student@virginia.edu', 'password': 'a sufficiently long password',
