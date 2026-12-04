@@ -5,12 +5,15 @@ import hmac
 import importlib.util
 import io
 import json
+import logging
 import os
 import sqlite3
 from datetime import datetime, timezone
 from http import HTTPStatus
 
 import grading
+
+LOG = logging.getLogger(__name__)
 
 TOPICS = grading._load(os.path.join(grading.HERE, "data", "topics.json"))
 for _objective in (o for t in TOPICS["topics"] for o in t["objectives"]):
@@ -200,6 +203,9 @@ def make_app(db_path, allowed_origins, build_ids, admin_token, video_app=None):
             status, body = route(method, path, environ)
         except (HttpError, grading.GradingError) as e:
             status, body = e.status, {"error": {"field": e.field, "message": e.message}}
+        except Exception:
+            LOG.exception('study_request_failed method=%s path=%s', method, path)
+            status, body = 500, {"error": {"field": "server", "message": "the server could not finish this request"}}
         if isinstance(body, str):
             payload, ctype = body.encode(), "text/csv; charset=utf-8"
         else:
@@ -236,7 +242,7 @@ def _env_list(name, default=""):
 
 application = make_app(
     db_path=os.environ.get("CLIPCADEMY_DB", os.path.join(grading.HERE, "clipcademy.db")),
-    allowed_origins=_env_list("CLIPCADEMY_ALLOWED_ORIGINS", "*"),
+    allowed_origins=_env_list("CLIPCADEMY_ALLOWED_ORIGINS"),
     build_ids=_env_list("CLIPCADEMY_BUILD_IDS"),
     admin_token=os.environ.get("CLIPCADEMY_ADMIN_TOKEN"),
     video_app=_load_video_app(),

@@ -1,9 +1,9 @@
 # ClipCademy
 
-ClipCademy turns class notes into short vertical videos and practice questions, built around **active recall**. A
-student watches a few 15–30 second clips, a stick figure explaining one idea at a time with word-by-word captions,
-then answers a question from memory. A wrong answer plays a short follow-up clip aimed at that exact mistake, then a
-question they haven't seen yet. Missing the same idea again plays a second clip that explains it a different way.
+ClipCademy turns class notes into short vertical videos and practice questions, built around **active recall**. In a
+course class the student answers a question from memory **first**; 15–30 second clips (a stick figure explaining one
+idea at a time with word-by-word captions) are there if they get stuck. A wrong answer plays a short follow-up clip
+aimed at that exact mistake, then a question they haven't seen yet. Missing the same idea again plays a second clip that explains it a different way.
 After two follow-ups the topic ends in **Needs review**, with the key points to go over.
 
 The repo holds two apps that share one server, one video renderer and the same grading rules:
@@ -12,7 +12,7 @@ The repo holds two apps that share one server, one video renderer and the same g
 | --- | --- | --- |
 | Content | Generated from any teacher's notes by Gemini | 35 hand-written clips on DNA replication, repair, transcription and translation |
 | Who gets in | Students with a 6-character class code; teachers with the teacher password | Study participants with a participant code (`P01`…) |
-| Review | None: clips go live when generated; the teacher can delete any | Every item must pass the content audit (`Context/content-audit.csv`) |
+| Review | Generated clips and questions stay private until a named teacher reviews and publishes them | Every item must pass the content audit (`Context/content-audit.csv`) |
 | Pages | `/` (home), `/teach.html`, `/class.html` | `/index.html` |
 
 The biology lessons are also available as a class with the code **`BIO101`** (DNA replication and DNA repair), using
@@ -66,22 +66,26 @@ press "Make clips"  ─────────────────►    1.
                                              2 retry questions per mistake
                                           4. ElevenLabs voices and Remotion animates
                                              each clip
-watch clips, delete any bad ones  ◄────── "N clips and M questions are live"
-share the class code  ──────────────────────────────────────────────────────────►   type the code on /
-                                                                                     watch the intro clips
-                                                                                     answer from memory
+watch clips and check sources      ◄────── private draft ready for review
+publish (or reject with a reason)
+share code ──────────────────────────────────────────────────────────────────►   type the code on /
+                                                                                     answer from memory first
+                                                                                     (lesson clip optional)
                                                                                      wrong → follow-up clip
                                                                                        → new question
 ```
 
 A course with four topics makes about 30 clips. Expect roughly 6 minutes of writing plus 15–25 seconds of rendering
-per clip, and about $0.05 of ElevenLabs credit per clip. Pressing **Make clips** again replaces the course's clips and
-questions. No Gemini call ever happens while a student is using the app.
+per clip, and about $0.05 of ElevenLabs credit per clip. Pressing **Make clips** again creates a new private draft;
+the published class stays available until the teacher publishes its replacement. No Gemini call happens during a
+student session.
 
 **Grading.** Students' answers are graded on the server by `learning/grading.py`, the same rules the study app uses.
 Each wrong choice maps to a misconception; the first miss plays that misconception's v1 clip and a retry question, a
 second miss plays the v2 clip and a second retry, and two follow-up cycles per topic end in Needs review. Progress is
-saved in the student's browser per class code, so a refresh resumes where they were.
+saved in the student's browser per published class version, while the server owns the grading state: the page re-reads
+it on load, so a refresh, a lost local copy or a second tab resumes where grading is. Publishing a new version starts
+fresh progress and gives an old tab a clear reload message.
 
 ## Repository map
 
@@ -111,6 +115,8 @@ as shown. For live front-end changes, run `npm run dev` in `web/` (port 5173); i
 
 ## Tests
 
+The 25-case deterministic course-platform benchmark, including full input/output evidence and CI instructions, is in [benchmark/README.md](benchmark/README.md).
+
 ```sh
 pip install pytest
 python -m pytest learning video        # Python: learning service, course platform, renderer, course pipeline
@@ -119,9 +125,13 @@ python -m pytest learning video        # Python: learning service, course platfo
 Browser tests use your installed Chrome. Start `npm run dev` in `web/`, then run, from `web/`:
 
 ```sh
-node e2e/class-loop.mjs                # class page: wrong-answer loop, refresh, Needs review, Restart
+node e2e/class-loop.mjs                # class page: question first, clip and back, wrong-answer loop, refresh,
+                                       #   server-state recovery, Clip unavailable, Needs review, Restart
+node e2e/teacher-review.mjs            # teacher page: private draft, gaps, reject, stale review, publish
 node e2e/home.mjs                      # home page: class code and teacher sign-in
 ```
+
+The showcase check runs against a real server instead of mocks; see **Showcase demo** in [DEPLOY.md](DEPLOY.md).
 
 Notes:
 - `video/course/test_course_layout.py` renders real frames, so it needs `npm ci` in `video/remotion`.
@@ -136,11 +146,13 @@ Features are built test-first: the failing test is committed before the code tha
 
 ## Limits to know
 
-- **No review step on the course platform.** Gemini's clips and questions reach students without a person checking
-  them first. Each clip lists its sources on screen, and the teacher can delete any clip or question.
-- **One shared teacher password**, no individual teacher accounts. **Students are anonymous**, and their progress
-  lives only in their browser.
+- **Teacher review before release.** Generated clips and questions are private drafts. The teacher checks video,
+  questions, and source quotes, then enters a reviewer name and publishes, or rejects the draft with a reason. A review
+  of a draft that has since been replaced is refused. Previously published content remains live while a replacement
+  is reviewed and after a rejection.
+- **One shared teacher password**, no individual teacher accounts. **Students are anonymous**; course progress is
+  saved in their browser and held by the server for grading.
 - **Five scene types** (steps, compare, flow, term, myth/fact). Subjects that need real diagrams would need new ones.
-- **Notes must be PDF, .txt or .md**, up to 18 MB each. Quotes from text files are checked word for word against the
-  notes; quotes from PDFs aren't.
+- **Notes must be PDF (up to 100 pages), .txt or .md**, at most two files of up to 18 MB each and 24 MB combined per draft. Quotes from text files are
+  checked word for word; quotes from PDFs require the teacher's manual check before Publish.
 - **One machine.** The worker runs inside the web container, one job at a time.

@@ -11,6 +11,9 @@ export type CourseProps = {
   title: string;
   sources: string;
   template: TemplateName;
+  background?: 'meadow' | 'campus' | 'skyline';
+  visualStyle?: 'stick_figure' | 'whiteboard' | 'props';
+  character?: string | null;
   props: Record<string, any>;
   words: Word[];
   events: Beat[];

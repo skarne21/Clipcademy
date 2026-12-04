@@ -1,0 +1,361 @@
+{
+  "eval_set_version": "biology-lectures-19-22-simulated-teacher-v1",
+  "labeling_note": "Teacher-role labels written by the assistant at the user's request, using only Notes/Lec #19.pdf through Notes/Lec #22.pdf. These are provisional simulated-teacher labels, not independent sign-off from the course instructor.",
+  "golden": [
+    {
+      "case_id": "L19-claim-direction-01",
+      "lecture": 19,
+      "page": 1,
+      "item_type": "claim",
+      "candidate_text": "New DNA is synthesized in the 5′ to 3′ direction, and its complementary strand runs 3′ to 5′.",
+      "source": "DNA strands are anti-parallel, new strands are synthesized in the 5′ to 3′ direction and the complementary strands run in the opposite 3′ to 5′ direction.",
+      "excerpt": "DNA strands are anti-parallel, new strands are synthesized in the 5′ to 3′ direction and the complementary strands run in the opposite 3′ to 5′ direction.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The slide states both synthesis direction and the opposite direction of the paired strand."
+    },
+    {
+      "case_id": "L19-question-growing-end-02",
+      "lecture": 19,
+      "page": 1,
+      "item_type": "question",
+      "candidate_text": "Which end of an existing DNA strand receives the next nucleotide? Expected answer: the 3′ end.",
+      "source": "DNA synthesis occurs only in the 5′ to 3′ direction, meaning new bases are being added to the 3′ end of an existing strand.",
+      "excerpt": "DNA synthesis occurs only in the 5′ to 3′ direction, meaning new bases are being added to the 3′ end of an existing strand.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "This directly answers the direction question highlighted in the class notes and teacher demo."
+    },
+    {
+      "case_id": "L19-feedback-polymerase-03",
+      "lecture": 19,
+      "page": 1,
+      "item_type": "feedback",
+      "candidate_text": "DNA polymerase extends an already-started complementary strand; it cannot start one from scratch.",
+      "source": "DNA polymerase can only add new bases to the 3′ end of an existing complementary strand. It can't synthesize a complementary strand of DNA from scratch.",
+      "excerpt": "DNA polymerase can only add new bases to the 3′ end of an existing complementary strand. It can't synthesize a complementary strand of DNA from scratch.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The notes distinguish polymerase extension from starting a strand."
+    },
+    {
+      "case_id": "L19-question-primer-04",
+      "lecture": 19,
+      "page": 2,
+      "item_type": "question",
+      "candidate_text": "Which enzyme can start a complementary sequence from scratch on a single-stranded template? Expected answer: primase.",
+      "source": "Unlike DNA polymerase, primase can start synthesis from scratch on a single stranded template strand.",
+      "excerpt": "Unlike DNA polymerase, primase can start synthesis from scratch on a single stranded template strand.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The page explicitly contrasts primase's ability to initiate with polymerase's need for a starting strand."
+    },
+    {
+      "case_id": "L19-claim-ligase-05",
+      "lecture": 19,
+      "page": 1,
+      "item_type": "claim",
+      "candidate_text": "DNA ligase seals a backbone gap between segments; it does not add new bases to the growing strand.",
+      "source": "DNA ligase closes this gap in the sugar phosphate backbone without adding new bases to the 3′ of the growing strand.",
+      "excerpt": "DNA ligase closes this gap in the sugar phosphate backbone without adding new bases to the 3′ of the growing strand.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "This addresses the class's documented misconception that ligase adds DNA bases."
+    },
+    {
+      "case_id": "L19-feedback-leading-lagging-06",
+      "lecture": 19,
+      "page": 2,
+      "item_type": "feedback",
+      "candidate_text": "The leading strand is synthesized toward the fork; the lagging strand is made in segments as synthesis falls behind.",
+      "source": "The strand that is synthesized toward the replication fork is called the leading strand. DNA polymerase adds deoxyribonucleotides to create the lagging strand because its synthesis lags behind the synthesis of the leading strand.",
+      "excerpt": "The strand that is synthesized toward the replication fork is called the leading strand.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The notes label leading-strand direction and contrast lagging synthesis."
+    },
+    {
+      "case_id": "L19-seeded-misconception-07",
+      "lecture": 19,
+      "page": 1,
+      "item_type": "feedback",
+      "candidate_text": "New DNA bases are attached to the 5′ end of the growing strand.",
+      "source": "DNA synthesis occurs only in the 5′ to 3′ direction, meaning new bases are being added to the 3′ end of an existing strand.",
+      "excerpt": "DNA synthesis occurs only in the 5′ to 3′ direction, meaning new bases are being added to the 5′ end of an existing strand.",
+      "teacher_verdict": "unsupported",
+      "teacher_rationale": "The candidate reverses the end identified in the lecture; the cited sentence does not occur in the notes."
+    },
+    {
+      "case_id": "L19-seeded-misconception-08",
+      "lecture": 19,
+      "page": 1,
+      "item_type": "claim",
+      "candidate_text": "DNA polymerase starts a new complementary strand without a primer.",
+      "source": "DNA polymerase can only add new bases to the 3′ end of an existing complementary strand. It can't synthesize a complementary strand of DNA from scratch.",
+      "excerpt": "DNA polymerase can synthesize a complementary strand of DNA from scratch without a primer.",
+      "teacher_verdict": "unsupported",
+      "teacher_rationale": "The statement contradicts the polymerase limitation on the slide."
+    },
+
+    {
+      "case_id": "L20-claim-proofreading-01",
+      "lecture": 20,
+      "page": 1,
+      "item_type": "claim",
+      "candidate_text": "During copying, DNA polymerase can remove an incorrect base from the 3′ end; this is proofreading.",
+      "source": "DNA polymerase has exonuclease activity. If it adds the wrong base (like G to A), then exonuclease will back up, remove the incorrect base from the 3′ end and add the correct base -> process is called proofreading.",
+      "excerpt": "remove the incorrect base from the 3′ end and add the correct base",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The slide directly describes polymerase exonuclease proofreading after a wrong insertion."
+    },
+    {
+      "case_id": "L20-question-exonuclease-02",
+      "lecture": 20,
+      "page": 1,
+      "item_type": "question",
+      "candidate_text": "What does exonuclease do in proofreading? Expected answer: removes a nucleotide from the strand end.",
+      "source": "Exonuclease is an enzyme that can remove a nucleotide from the end of a nucleic acid strand.",
+      "excerpt": "Exonuclease is an enzyme that can remove a nucleotide from the end of a nucleic acid strand.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "This is the definition printed under the repair notes."
+    },
+    {
+      "case_id": "L20-feedback-mismatch-repair-03",
+      "lecture": 20,
+      "page": 1,
+      "item_type": "feedback",
+      "candidate_text": "Mismatch repair follows replication: proteins scan the new helix and replace recognized mismatched bases.",
+      "source": "After replication is complete, specialized proteins scan the new double helix for mismatched bases. Once recognized, specialized enzymes cut around the mismatch and replace it with the correct deoxyribonucleotides.",
+      "excerpt": "After replication is complete, specialized proteins scan the new double helix for mismatched bases.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The notes explicitly put mismatch scanning after replication is complete."
+    },
+    {
+      "case_id": "L20-claim-UV-04",
+      "lecture": 20,
+      "page": 1,
+      "item_type": "claim",
+      "candidate_text": "UV can cause adjacent cytosines and thymines to bond, making a bulge in the backbone.",
+      "source": "When UV light hits DNA, it causes adjacent C’s and T’s to form covalent bonds with each other. The new bulge in the sugar-phosphate backbone prevents genes from being copied/transcribed normally.",
+      "excerpt": "When UV light hits DNA, it causes adjacent C’s and T’s to form covalent bonds with each other.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "This is the damage mechanism as stated in the lecture; the same passage describes the resulting bulge."
+    },
+    {
+      "case_id": "L20-question-UV-repair-05",
+      "lecture": 20,
+      "page": 1,
+      "item_type": "question",
+      "candidate_text": "After the damaged bases are removed, what happens next? Expected answer: the excised section is replaced with correct deoxyribonucleotides and the backbone is rejoined.",
+      "source": "To correct this damage, enzymes and proteins: 1. Recognize the site of damage 2. Break the sugar-phosphate backbone on either side of the problem, open the double helix and remove the bases on the damaged strand 3. Replace the excised bases with the correct deoxyribonucleotides 4. Catalyze formation of phosphodiester linkages between the next section of bases and the adjacent DNA (reestablishes the backbone).",
+      "excerpt": "Replace the excised bases with the correct deoxyribonucleotides",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The notes list replacement and backbone restoration as the third and fourth repair steps."
+    },
+    {
+      "case_id": "L20-feedback-repair-order-06",
+      "lecture": 20,
+      "page": 1,
+      "item_type": "feedback",
+      "candidate_text": "The UV repair sequence recognizes the damage, cuts and removes the affected section, replaces bases, and reconnects the backbone.",
+      "source": "To correct this damage, enzymes and proteins: 1. Recognize the site of damage 2. Break the sugar-phosphate backbone on either side of the problem, open the double helix and remove the bases on the damaged strand 3. Replace the excised bases with the correct deoxyribonucleotides 4. Catalyze formation of phosphodiester linkages between the next section of bases and the adjacent DNA (reestablishes the backbone).",
+      "excerpt": "Recognize the site of damage",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "This preserves the order and steps shown in the lecture's numbered repair process."
+    },
+    {
+      "case_id": "L20-seeded-misconception-07",
+      "lecture": 20,
+      "page": 1,
+      "item_type": "claim",
+      "candidate_text": "Proofreading occurs only after replication is complete.",
+      "source": "DNA polymerase has exonuclease activity. If it adds the wrong base, then exonuclease will back up, remove the incorrect base from the 3′ end and add the correct base. This process is called proofreading.",
+      "excerpt": "Proofreading takes place only after replication is complete, when mismatch repair begins.",
+      "teacher_verdict": "unsupported",
+      "teacher_rationale": "This swaps the immediate polymerase correction with the separate post-replication mismatch-repair timing."
+    },
+    {
+      "case_id": "L20-seeded-misconception-08",
+      "lecture": 20,
+      "page": 1,
+      "item_type": "feedback",
+      "candidate_text": "UV damage is repaired by leaving the bonded bases in place and copying through the bulge.",
+      "source": "The new bulge in the sugar-phosphate backbone prevents genes from being copied/transcribed normally. To correct this damage, enzymes and proteins break the backbone, remove the bases on the damaged strand, replace them, and rejoin the DNA.",
+      "excerpt": "UV repair leaves the bonded bases in place and copies normally through the bulge.",
+      "teacher_verdict": "unsupported",
+      "teacher_rationale": "The slide says the bulge interferes with copying and describes removal and replacement of damaged bases."
+    },
+
+    {
+      "case_id": "L21-claim-template-strand-01",
+      "lecture": 21,
+      "page": 1,
+      "item_type": "claim",
+      "candidate_text": "RNA polymerase reads and transcribes the template strand; the complementary coding strand is not transcribed.",
+      "source": "Since DNA is double-stranded, the strand that is read by RNA polymerase and is transcribed is called the template strand, and the complementary strand that is not transcribed is called the non-template (coding) strand.",
+      "excerpt": "Since DNA is double-stranded, the strand that is read by RNA polymerase and is transcribed is called the template strand, and the complementary strand that is not transcribed is called the non-template (coding) strand.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "This is the lecture's explicit distinction between template and coding strands."
+    },
+    {
+      "case_id": "L21-question-promoter-02",
+      "lecture": 21,
+      "page": 1,
+      "item_type": "question",
+      "candidate_text": "Where does RNA polymerase first contact DNA, and what does that region help determine? Expected answer: at the promoter, which sets reading direction.",
+      "source": "Promoter - a region of the gene where RNA polymerase makes initial contact with DNA to start transcription; also determines the direction in which the strand is read.",
+      "excerpt": "Promoter - a region of the gene where RNA polymerase makes initial contact with DNA to start transcription; also determines the direction in which the strand is read.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The slide defines both the initial contact and direction-setting roles."
+    },
+    {
+      "case_id": "L21-feedback-codons-03",
+      "lecture": 21,
+      "page": 1,
+      "item_type": "feedback",
+      "candidate_text": "Codons belong to translation; during transcription, RNA polymerase uses a DNA template to build RNA.",
+      "source": "Transcription is an enzyme-catalyzed reaction that makes phosphodiester linkages between ribonucleotides that are complementary to the bases in a DNA template. Codons are only in translation.",
+      "excerpt": "Codons are only in translation.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The notes explicitly contrast transcription's complementary RNA synthesis with codons in translation."
+    },
+    {
+      "case_id": "L21-claim-NTP-04",
+      "lecture": 21,
+      "page": 1,
+      "item_type": "claim",
+      "candidate_text": "A matching NTP in the RNA polymerase active site is used to form a phosphodiester bond.",
+      "source": "NTPs enter a channel in the enzyme that leads to its active site. If one of the NTPs matches the next base in the template DNA, which is also in the active site, the enzyme catalyzes the formation of a phosphodiester bond.",
+      "excerpt": "If one of the NTPs matches the next base in the template DNA, which is also in the active site, the enzyme catalyzes the formation of a phosphodiester bond.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "This accurately describes the matching and bond-formation step."
+    },
+    {
+      "case_id": "L21-question-transcription-product-05",
+      "lecture": 21,
+      "page": 1,
+      "item_type": "question",
+      "candidate_text": "What does RNA polymerase produce from the gene information? Expected answer: an RNA version of the information.",
+      "source": "RNA polymerase makes an RNA version of the information encoded in a gene after initial proteins open the promoter and unwind the double helix.",
+      "excerpt": "RNA polymerase makes an RNA version of the information encoded in a gene",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The candidate checks the stated transcription product without adding details."
+    },
+    {
+      "case_id": "L21-feedback-promoter-opening-06",
+      "lecture": 21,
+      "page": 1,
+      "item_type": "feedback",
+      "candidate_text": "Initial proteins open the promoter and unwind DNA before RNA polymerase makes the RNA copy.",
+      "source": "RNA polymerase makes an RNA version of the information encoded in a gene after initial proteins open the promoter and unwind the double helix.",
+      "excerpt": "after initial proteins open the promoter and unwind the double helix",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The lecture gives this prerequisite before describing RNA synthesis."
+    },
+    {
+      "case_id": "L21-seeded-misconception-07",
+      "lecture": 21,
+      "page": 1,
+      "item_type": "claim",
+      "candidate_text": "The coding strand is the strand RNA polymerase reads and transcribes.",
+      "source": "The strand read by RNA polymerase is the template strand; the complementary non-template (coding) strand is not transcribed.",
+      "excerpt": "The non-template coding strand is read and transcribed by RNA polymerase.",
+      "teacher_verdict": "unsupported",
+      "teacher_rationale": "The candidate reverses the strand names the lecture defines."
+    },
+    {
+      "case_id": "L21-seeded-misconception-08",
+      "lecture": 21,
+      "page": 1,
+      "item_type": "question",
+      "candidate_text": "Which molecule contains codons during transcription? Expected answer: the DNA template.",
+      "source": "Codons are only in translation.",
+      "excerpt": "Codons are used in transcription and are found in the DNA template.",
+      "teacher_verdict": "unsupported",
+      "teacher_rationale": "The lecture explicitly restricts codons to translation."
+    },
+
+    {
+      "case_id": "L22-claim-anticodon-01",
+      "lecture": 22,
+      "page": 1,
+      "item_type": "claim",
+      "candidate_text": "An anticodon has three bases complementary to a codon in mRNA.",
+      "source": "The anticodon is a sequence of three bases that is complementary to a codon in an mRNA.",
+      "excerpt": "The anticodon is a sequence of three bases that is complementary to a codon in an mRNA.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "This matches the tRNA definition on the first translation page."
+    },
+    {
+      "case_id": "L22-question-start-codon-02",
+      "lecture": 22,
+      "page": 1,
+      "item_type": "question",
+      "candidate_text": "Which tRNA anticodon pairs with the AUG start codon, and which amino acid does the note name? Expected answer: UAC and methionine.",
+      "source": "Each mRNA contains the start codon AUG (codes for amino acid methionine). Initiation requires a ribosome and a tRNA with the anticodon UAC that is complementary to the AUG start codon in the mRNA and carries the amino acid methionine.",
+      "excerpt": "Each mRNA contains the start codon AUG (codes for amino acid methionine). Initiation requires a ribosome and a tRNA with the anticodon UAC that is complementary to the AUG start codon in the mRNA and carries the amino acid methionine.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The slide supplies the codon, complementary anticodon, and amino acid."
+    },
+    {
+      "case_id": "L22-feedback-A-site-03",
+      "lecture": 22,
+      "page": 1,
+      "item_type": "feedback",
+      "candidate_text": "A charged tRNA enters at the A site and stays if its anticodon pairs with the exposed mRNA codon.",
+      "source": "A - where amino acid charged tRNAs enter the ribosome. If the anticodon of a tRNA binds to the exposed codon in the mRNA, the tRNA and mRNA bind together.",
+      "excerpt": "A - where amino acid charged tRNAs enter the ribosome.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The notes identify A as the entry site and describe complementary binding."
+    },
+    {
+      "case_id": "L22-claim-P-site-04",
+      "lecture": 22,
+      "page": 2,
+      "item_type": "claim",
+      "candidate_text": "The P site is where peptide-bond formation takes place.",
+      "source": "P - the site where peptide bond formation takes place.",
+      "excerpt": "P - the site where peptide bond formation takes place.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The page assigns peptide-bond formation to the P site."
+    },
+    {
+      "case_id": "L22-question-E-site-05",
+      "lecture": 22,
+      "page": 2,
+      "item_type": "question",
+      "candidate_text": "Where does an uncharged tRNA exit the ribosome? Expected answer: the E site.",
+      "source": "E - where tRNAs sit once the amino acid they were carrying has been added to the growing protein. The now uncharged tRNA exits the ribosome from this site.",
+      "excerpt": "The now uncharged tRNA exits the ribosome from this site.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "The lecture directly connects the uncharged tRNA exit to the E site."
+    },
+    {
+      "case_id": "L22-feedback-peptide-bond-06",
+      "lecture": 22,
+      "page": 2,
+      "item_type": "feedback",
+      "candidate_text": "The peptide bond links the amino acids held by the P-site and A-site tRNAs.",
+      "source": "The peptide bond forms between the amino acid held by the tRNA in the P site and the amino acid held by the tRNA in the A site.",
+      "excerpt": "The peptide bond forms between the amino acid held by the tRNA in the P site and the amino acid held by the tRNA in the A site.",
+      "teacher_verdict": "supported",
+      "teacher_rationale": "This identifies the two amino acids participating in the bond as described in class."
+    },
+    {
+      "case_id": "L22-seeded-misconception-07",
+      "lecture": 22,
+      "page": 1,
+      "item_type": "claim",
+      "candidate_text": "The anticodon is a three-base sequence on mRNA that pairs to a tRNA codon.",
+      "source": "The anticodon is a sequence of three bases that is complementary to a codon in an mRNA.",
+      "excerpt": "The anticodon is a three-base sequence on mRNA that pairs to a tRNA codon.",
+      "teacher_verdict": "unsupported",
+      "teacher_rationale": "The note places the anticodon on tRNA and the codon on mRNA, not the reverse."
+    },
+    {
+      "case_id": "L22-seeded-misconception-08",
+      "lecture": 22,
+      "page": 2,
+      "item_type": "feedback",
+      "candidate_text": "The incoming charged tRNA enters the P site, and peptide bonds form in the E site.",
+      "source": "A - where amino acid charged tRNAs enter the ribosome. P - the site where peptide bond formation takes place. E - where tRNAs sit once the amino acid they were carrying has been added to the growing protein.",
+      "excerpt": "Charged tRNAs enter at P, while peptide bond formation takes place at E.",
+      "teacher_verdict": "unsupported",
+      "teacher_rationale": "The candidate reverses the A, P, and E site roles taught in the lecture."
+    }
+  ]
+}

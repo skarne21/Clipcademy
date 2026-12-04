@@ -7,10 +7,13 @@ template and writes text; it never invents visuals. This module only reads beats
 and the guide's poses); it never changes it, so the existing clips' fingerprints stay the same.
 """
 import importlib.util
+import json
 import re
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+BACKGROUNDS = json.loads((HERE / 'backgrounds.json').read_text(encoding='utf-8'))
+MEDIA = json.loads((HERE / 'media_catalog.json').read_text(encoding='utf-8'))
 
 
 def _load_beats():
@@ -182,8 +185,12 @@ def reveal_all(name, props):
     return [('show_myth', ''), ('show_fact', '')]
 
 
-def _check_action(action, name, props, errs):
+def _check_action(action, name, props, errs, visual_style=None):
     verb, _, arg = action.partition(':')
+    if verb == 'prop':
+        if visual_style != 'props' or arg not in MEDIA['props']:
+            errs.append('prop action requires the props style and a fixed catalog ID')
+        return
     kinds = {**COMMON, **TEMPLATES[name]['actions']}
     if verb not in kinds:
         errs.append(f'unknown action {action!r} for template {name!r}')
@@ -211,7 +218,7 @@ def _tokens(text):
     return [beats.norm(w) for w in text.split()]
 
 
-def _check_beats(scene, errs):
+def _check_beats(scene, errs, visual_style=None):
     beat_list = scene.get('beats')
     if not isinstance(beat_list, list) or not beat_list:
         errs.append('beats: needs at least one beat')
@@ -241,7 +248,7 @@ def _check_beats(scene, errs):
             if not isinstance(action, str):
                 errs.append(f'beats[{n}]: actions are strings')
             elif scene.get('template') in TEMPLATES:
-                _check_action(action, scene['template'], scene.get('props') or {}, errs)
+                _check_action(action, scene['template'], scene.get('props') or {}, errs, visual_style)
 
 
 def validate(clip):
@@ -249,6 +256,12 @@ def validate(clip):
     errs = []
     if not isinstance(clip, dict):
         return ['the clip must be a JSON object']
+    background = clip.get('background', 'meadow')
+    if not isinstance(background, str) or background not in BACKGROUNDS:
+        errs.append('background must be a catalog ID')
+    for field, catalog in (('visual_style', 'styles'), ('character', 'characters')):
+        if field in clip and (not isinstance(clip[field], str) or clip[field] not in MEDIA[catalog]):
+            errs.append(f'{field} must be a catalog ID')
     if not COURSE_ID.match(str(clip.get('course_id', ''))):
         errs.append('course_id must be lowercase letters, digits or _')
     for key in ('topic_id', 'objective_id', 'variant_id'):
@@ -284,12 +297,14 @@ def validate(clip):
     words = len(narration.split())
     if not MIN_WORDS <= words <= MAX_WORDS:
         errs.append(f'narration has {words} words; it must have {MIN_WORDS}–{MAX_WORDS} words')
+    if len(narration) > 600:
+        errs.append('narration must be at most 600 characters')
     bad = sorted({ch for ch in narration if ch in SYMBOLS})
     if bad:
         errs.append(f'narration contains symbols the voice misreads ({" ".join(bad)}); write them as words')
     if kind in ENDINGS and not narration.strip().replace('’', "'").endswith(ENDINGS[kind]):
         errs.append(f'a {kind} clip must end with the line "{ENDINGS[kind]}"')
-    _check_beats(scene, errs)
+    _check_beats(scene, errs, clip.get('visual_style'))
     return errs
 
 

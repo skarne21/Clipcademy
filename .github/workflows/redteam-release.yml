@@ -1,0 +1,75 @@
+name: Course platform release checks
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  course-platform:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+      - name: Install test and browser dependencies
+        run: |
+          python -m pip install pillow
+          cd web && npm ci
+          cd ../video/remotion && npm ci && npx remotion browser ensure
+      - name: Python course, grading, and video tests
+        id: python
+        run: |
+          python -m unittest discover -s learning -p 'test_*.py' -q
+          python -m unittest discover -s video -p 'test_*.py' -q
+          python -m unittest discover -s video/course -p 'test_*.py' -q
+      - name: Deterministic course benchmark
+        id: benchmark
+        if: hashFiles('benchmark/run.py') != ''
+        run: python benchmark/run.py --output benchmark/results.json
+      - name: Build web pages
+        id: build
+        run: cd web && npm run build
+      - name: Browser smoke tests
+        id: browser
+        run: |
+          cd web
+          npm run dev -- --host 127.0.0.1 > /tmp/clipcademy-vite.log 2>&1 &
+          for i in $(seq 1 30); do curl --fail --silent http://127.0.0.1:5173/home.html >/dev/null && break; sleep 1; done
+          node e2e/home.mjs
+          node e2e/class-loop.mjs
+          node e2e/teacher-review.mjs
+      # B6/B4: the showcase class on a real server built from this commit (no provider keys, no provider calls).
+      - name: Showcase demo, preflight, and visitor path
+        id: showcase
+        env:
+          CLIPCADEMY_DATA: ${{ runner.temp }}/demo-data
+          CLIPCADEMY_TEACHER_TOKEN: ci-only-teacher-password
+          PORT: '8000'
+        run: |
+          python learning/demo.py reset --data "$CLIPCADEMY_DATA" --reviewer "CI seed (automated test run, not a human content review)"
+          python learning/server.py > /tmp/clipcademy-server.log 2>&1 &
+          for i in $(seq 1 30); do curl --fail --silent http://127.0.0.1:8000/home.html >/dev/null && break; sleep 1; done
+          mkdir -p release-evidence
+          python learning/preflight.py --url http://127.0.0.1:8000 --code TRYME2 --data "$CLIPCADEMY_DATA" --json release-evidence/smoke.json
+          cd web && APP=http://127.0.0.1:8000 node e2e/showcase.mjs
+      - name: Save evidence and release record
+        if: always()
+        run: |
+          mkdir -p release-evidence
+          printf '%s\n' "$GITHUB_SHA" > release-evidence/commit.txt
+          if [ -f benchmark/results.json ]; then cp benchmark/results.json release-evidence/; fi
+          python learning/release_record.py --out release-evidence/record --build-id "ci-${GITHUB_RUN_ID}" \
+            --smoke release-evidence/smoke.json \
+            --gate python=${{ steps.python.outcome }} --gate benchmark=${{ steps.benchmark.outcome }} \
+            --gate build=${{ steps.build.outcome }} --gate browser=${{ steps.browser.outcome }} \
+            --gate showcase=${{ steps.showcase.outcome }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: course-platform-release-evidence
+          path: release-evidence/

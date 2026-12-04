@@ -5,8 +5,13 @@ x-goog-api-key header, never in the URL, so it can't leak into logs. The model i
 """
 import base64
 import json
+import logging
 import os
+import random
 import re
+import socket
+import threading
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -14,8 +19,25 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ENV_FILE = HERE.parent / '.env'
 API = 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent'
-DEFAULT_MODEL = 'gemini-pro-latest'  # Google's alias for its newest Pro model, so a retirement can't break generation
+PILOT_MODEL = 'gemini-3.8-flash'  # Stable model pin for the pilot; change only with a recorded evaluation.
+DEFAULT_MODEL = PILOT_MODEL
+PROVIDER_TIMEOUT_SECONDS = 90
 MAX_INLINE_BYTES = 18 * 1024 * 1024  # inline request data must stay under Gemini's ~20 MB request limit
+LOG = logging.getLogger(__name__)
+
+
+class ProviderError(RuntimeError):
+    def __init__(self, status, detail='', retry_after=None):
+        self.status, self.detail, self.retry_after = status, detail, retry_after
+        super().__init__(f'Gemini request failed with HTTP {status}')
+
+
+class CallBudgetExceeded(RuntimeError):
+    pass
+
+
+class JobDeadlineExceeded(RuntimeError):
+    pass
 
 
 class MissingKey(RuntimeError):
@@ -61,14 +83,14 @@ def file_part(path):
     return {'text': data.decode('utf-8')}
 
 
-def _urllib_transport(url, headers, body):
+def _urllib_transport(url, headers, body, timeout=PROVIDER_TIMEOUT_SECONDS):
     request = urllib.request.Request(url, data=body, headers=headers, method='POST')
     try:
-        with urllib.request.urlopen(request, timeout=300) as response:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read().decode('utf-8'))
     except urllib.error.HTTPError as err:
         detail = err.read().decode('utf-8', 'replace')[:500]
-        raise RuntimeError(f'Gemini request failed with HTTP {err.code}: {detail}') from None
+        raise ProviderError(err.code, detail, err.headers.get('Retry-After')) from None
 
 
 def parse_json(text):
@@ -78,21 +100,71 @@ def parse_json(text):
 
 
 class Gemini:
-    def __init__(self, key, model=None, transport=None):
+    def __init__(self, key, model=None, transport=None, max_calls=100, sleep=None, job_id=None, deadline=None):
         self.key = key
         self.model = model or os.environ.get('GEMINI_MODEL') or DEFAULT_MODEL
+        if not isinstance(self.model, str) or not re.fullmatch(r'gemini-[a-z0-9.]+(?:-[a-z0-9.]+)*', self.model) \
+                or any(marker in self.model for marker in ('latest', 'preview', 'experimental', 'exp')):
+            raise ValueError('GEMINI_MODEL must be an exact stable model ID')
         self.transport = transport or _urllib_transport
+        self.max_calls, self.sleep, self.job_id = max_calls, sleep or time.sleep, job_id
+        self.calls, self.lock = 0, threading.Lock()
+        self.provider_slots = threading.BoundedSemaphore(2)
+        self.input_tokens = 0
+        self.output_tokens = 0
+        self.deadline = deadline
 
     def generate_json(self, parts, system=None, temperature=0.4):
+        # The 4096 maxOutputTokens cap is removed for now: the model's thinking tokens count against it, and a topic
+        # breakdown of a 777 KB PDF stopped at MAX_TOKENS (2,359 thinking + 1,733 reply), cutting the JSON off.
+        # Without it the model's own output limit applies, so course_worker's per-call cost estimate (4096 output
+        # tokens) is no longer an upper bound. Put a larger, per-request cap back with a matching estimate.
         body = {'contents': [{'role': 'user', 'parts': parts}],
                 'generationConfig': {'responseMimeType': 'application/json', 'temperature': temperature}}
         if system:
             body['systemInstruction'] = {'parts': [{'text': system}]}
-        reply = self.transport(API.format(model=self.model),
-                               {'Content-Type': 'application/json', 'x-goog-api-key': self.key},
-                               json.dumps(body).encode('utf-8'))
+        payload = json.dumps(body).encode('utf-8')
+        for attempt in range(2):
+            if self.deadline is not None and time.monotonic() >= self.deadline:
+                raise JobDeadlineExceeded('generation job exceeded its 30 minute deadline')
+            with self.lock:
+                if self.calls >= self.max_calls:
+                    raise CallBudgetExceeded('Gemini call limit reached for this job')
+                self.calls += 1
+                call_number = self.calls
+            try:
+                with self.provider_slots:
+                    if self.deadline is not None and time.monotonic() >= self.deadline:
+                        raise JobDeadlineExceeded('generation job exceeded its 30 minute deadline')
+                    reply = self.transport(API.format(model=self.model),
+                                           {'Content-Type': 'application/json', 'x-goog-api-key': self.key}, payload)
+                LOG.info('gemini_call job=%s call=%s result=ok', self.job_id or '-', call_number)
+                break
+            except ProviderError as err:
+                LOG.warning('gemini_call job=%s call=%s result=http_%s', self.job_id or '-', call_number, err.status)
+                if err.status not in {408, 429, 500, 502, 503, 504} or attempt == 1:
+                    raise
+                if err.retry_after:
+                    try:
+                        wait = float(err.retry_after)
+                    except ValueError:
+                        wait = 2
+                    if wait > 30:
+                        raise
+                    wait = min(30, wait)
+                else:
+                    wait = 2
+                self.sleep(wait + random.uniform(0, 1))
+            except (TimeoutError, socket.timeout, urllib.error.URLError):
+                LOG.warning('gemini_call job=%s call=%s result=network_timeout', self.job_id or '-', call_number)
+                if attempt == 1:
+                    raise
+                self.sleep(2 + random.uniform(0, 1))
         try:
             text = ''.join(p.get('text', '') for p in reply['candidates'][0]['content']['parts'])
         except (KeyError, IndexError, TypeError):
-            raise RuntimeError(f'Gemini returned no content: {json.dumps(reply)[:300]}') from None
+            raise RuntimeError('Gemini returned no usable content') from None
+        usage = reply.get('usageMetadata', {})
+        self.input_tokens += int(usage.get('promptTokenCount') or 0)
+        self.output_tokens += int(usage.get('candidatesTokenCount') or 0)
         return parse_json(text)

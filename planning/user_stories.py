@@ -3,6 +3,7 @@ acceptance criteria, the written document, and the GitHub issues.
 
     python3 planning/user_stories.py              # write planning/USER_STORIES.md
     python3 planning/user_stories.py --issues     # also create the GitHub issues (needs `gh auth login`)
+    python3 planning/user_stories.py --issues --only US-85,US-86   # just those stories' issues
 
 It reads, and never changes, the MVP hypothesis and validation work in Context/validation-plan.md:
 each story names the hypothesis (H1 usability, H2 recall gain, H3 voluntary use) it serves.
@@ -55,6 +56,11 @@ REQUIREMENTS = [
      'An instructor imports a class\'s material (lecture PDFs or notes) and Gemini breaks it into short, source-linked '
      'stick-figure clips drawn with general-purpose scenes, so ClipCademy is not limited to the four biology topics. '
      'Generated clips and questions go straight to the class (the teacher can delete any), and the existing 35 clips are never changed.', ['H2'], True),
+    ('R9', 'Final refresh: UVA accounts, classes with units, and a React app',
+     'Teachers and students sign in with verified @virginia.edu accounts. A teacher runs a class with one code and adds '
+     'each upload as a unit; teachers choose topic counts, styles and characters, review an outline before paid '
+     'generation, and students keep their progress on any device. The app is rebuilt in React, installable from Chrome, '
+     'with feedback, Premium waitlist and walkthrough pages (planning/FINAL_REFRESH_SPEC.md).', ['H1', 'H3'], True),
 ]
 
 # (id, title, role, goal, benefit, requirement, hypotheses, area, owner, status, acceptance criteria, evidence)
@@ -425,10 +431,272 @@ STORIES = [
       'Clips play from the rendered biology files at `/media/`, with no review gate (the study app keeps its gate).',
       'The participant-code study app and its data are unchanged.'],
      'learning/test_biology_class.py; live check on localhost'),
+    ('US-55', 'Recall first, confidence, and explanatory feedback', 'student',
+     'to try a course question before watching the lesson, record how sure I was, and understand why my answer was or was not correct',
+     'I can practise recalling the idea and notice when I am guessing', 'R1', ['H2'], 'student', 'Member 3', 'built',
+     ['A fresh objective opens on its first required question before any intro clip.',
+      'Intro clips remain available from the question screen and return me to the same question.',
+      'I select Sure, Unsure, or Guessed before checking; confidence is submitted with the attempt and survives refresh.',
+      'The course API returns structured JSON 400 for missing or unsupported confidence; BIO101 legacy grading remains compatible.',
+      'Feedback shows my selected answer and explains why it is correct or why it does not fit.',
+      'Wrong answers still play the mapped follow-up and lead to a fresh retry; progress resumes at the saved step.'],
+     'learning/test_course_loop.py; web/e2e/class-loop.mjs; npm run build'),
+    ('US-56', 'Question-first practice that recovers from refreshes, other tabs and missing clips', 'student',
+     'every topic to start on its question, to come back from a lesson clip to the same question with my choices kept, '
+     'and to carry on when my saved progress is lost, another tab moved on, or a clip will not play',
+     'I always practise recall first and never lose my place or get stuck', 'R1', ['H1', 'H2'], 'student',
+     'Team Member B', 'in progress',
+     ['A topic opens on its question, never on a clip; the home page offers Start or Continue and shows topics finished; '
+      'the question screen shows question n of N.',
+      'Opening the lesson clip from a question and coming back keeps the chosen answer and confidence selected, also after a refresh.',
+      'A missing follow-up clip, or a clip that fails to load, shows "Clip unavailable" with the explanation as text, and '
+      'the retry question stays available.',
+      'On load and after a refused answer the page reads the server\'s grading state (`POST /courses/<code>/progress` with '
+      'the session token, or the STATE_CONFLICT snapshot) and resumes where grading is, with a plain message; it never '
+      'silently resets progress.',
+      'Restart clears the topic on the server too (`POST /courses/<code>/restart`) and moves its revision on, so a finished '
+      'topic can be practised again and a stale tab gets a conflict.',
+      'The page says progress is tied to this browser and cannot be recovered after clearing data or switching device; '
+      'the BIO101 alpha class is labelled as separate from pilot classes.',
+      '(open, needs Member A grading state A2) Reaching needs_review does not drop the topic\'s remaining required questions.',
+      '(open, needs Member A generation A4) Exactly three required questions per lecture.'],
+     'learning/test_pilot_review_and_progress.py (Progress); web/e2e/class-loop.mjs'),
+    ('US-57', 'Approve or reject a draft, with stale reviews refused and review effort recorded', 'teacher',
+     'to see what a draft contains and what is missing, to approve or reject it, and to be stopped if the draft changed '
+     'while I was reviewing', 'only the content I actually checked reaches students, and review time is measured',
+     'R5', ['H2'], 'review', 'Team Member B', 'built',
+     ['The draft shows, per topic, intro clips, required and retry questions, follow-up clips per mistake, and gaps '
+      '(missing follow-up clips, captions, transcripts, sources).',
+      'Approve and reject send the reviewed manifest hash in `If-Match` (Member A, A1); a review of a replaced draft returns '
+      '409 `REVIEW_STALE` and the page asks the teacher to reload; nothing is published.',
+      'Reject needs a reviewer name and a reason, discards the draft, and leaves the published class unchanged.',
+      'Each decision records reviewer, checklist, corrections, reason, review time measured in the tab, and time from first '
+      'upload to decision, shown as review history.',
+      'The page says PDF quotes need a manual check against the cited page and that automated checks do not prove correctness.'],
+     'learning/test_pilot_review_and_progress.py (Review); web/e2e/teacher-review.mjs'),
+    ('US-58', 'A showcase class that resets in one command and passes a preflight', 'presenter',
+     'a sample class with a fixed code that I can reset between visitors without any AI calls, and one command that '
+     'checks the server, every clip and the disk', 'guests can try ClipCademy at the showcase and I know it works before they arrive',
+     'R8', ['H1'], 'hosting', 'Team Member B', 'built',
+     ['`learning/demo.py reset` seeds class `TRYME2` as a versioned, hash-checked course from the rendered biology clips '
+      'with no Gemini or ElevenLabs call, '
+      'removes and re-seeds only the demo course, and refuses to run without a named reviewer or with a code another class uses.',
+      'The demo goes through the same draft, hash and publish path as a teacher\'s class, so its review record names the reviewer.',
+      '`learning/preflight.py` checks the pages, that teacher routes need the password, the class route, byte-range playback '
+      'of every clip, every caption file, and the data folder; each failure says what to do and no secret is printed.',
+      '`web/e2e/showcase.mjs` walks the visitor path on a real server at 320 px with reduced motion: question first, wrong '
+      'answer, feedback, follow-up clip loads, fresh retry, next question.',
+      'README.md and DEPLOY.md describe private drafts, teacher approval and the showcase steps the same way.',
+      '(open, needs a deployment) The visitor path passes on the deployed showcase build.'],
+     'learning/test_showcase.py; web/e2e/showcase.mjs (CI showcase step); manual run on localhost:8010'),
+    ('US-59', 'A release record, restore rehearsal and transition table for every build', 'maintainer',
+     'every build to produce a release record, a tested backup and restore, and a table of grading transitions',
+     'a release is reproducible, a bad deploy can be undone, and no gate is silently skipped', 'R8', ['H1'], 'hosting',
+     'Team Member B', 'in progress',
+     ['CI runs the showcase gate and writes `release-evidence/record.json` and `record.md` with commit, build ID, each '
+      'gate\'s pass/fail/skip and the smoke result.',
+      'Gates only a person can do (real phones, provider canary, restore on a pilot copy, on-call owner, deployed teacher '
+      'flow) are listed as "needs a person" and keep the build from being marked releasable.',
+      '`learning/backup.py` backs up databases and media together, restores only into an empty folder, and verifies '
+      'hashes and SQLite integrity; a rehearsal restores and serves the same class and progress.',
+      'A table test covers each grading (state, event) pair, including exhausted retry pools and two objectives in remediation.',
+      '(open, needs Member A) Load check under concurrency limits, provider failure canary, migration tests, due-set rows.',
+      '(open, needs a person) Real-device checks, restore rehearsal on pilot data, on-call owner.'],
+     'learning/test_release.py; learning/release_record.py; planning/RELEASE_RUNBOOK.md'),
+    ('US-60', 'Pilot protocol, review packet, data inventory and business case drafted', 'team',
+     'the pilot\'s preregistration, content review packet, data inventory, business case and readout drafted from the spec',
+     'recruitment waits until every human gate is decided and the pilot ends with evidence, not impressions', 'R6',
+     ['H2', 'H3'], 'research', 'Team Member B', 'in progress',
+     ['`planning/pilot/` holds a preregistration draft, content review packet, data inventory of the current build, '
+      'business case template and readout template; every decision a person must make is marked "Decision needed".',
+      'The data inventory states what the current code stores and sends, including gaps against the spec.',
+      '(open, needs people) Preregistration locked, content reviewed, vendor terms confirmed, consent/IRB answer, '
+      'business case filled in, priced ask recorded.'],
+     'planning/pilot/*.md'),
+    ('US-61', 'See how my class is doing', 'teacher',
+     'to see, for the published class, how many students joined and answered, how each topic is going, which mistakes '
+     'come up most, how sure students were, and where each anonymous student is',
+     'I know which ideas to revisit in class and who is stuck, without collecting student names', 'R6', ['H2', 'H3'],
+     'student', 'Team Member B', 'built',
+     ['`GET /teacher/courses/<id>/progress` (teacher sign-in required) reports the active published version: students '
+      'joined, students who answered at least one question, and students still on an older version.',
+      'For each topic it reports how many students have not started, are in progress, are complete or need review, the '
+      'number of answers, the first-try correct rate, and how often each mistake was chosen.',
+      'It reports answers by confidence (sure, unsure, guessed) split into right and wrong, so "sure but wrong" is visible.',
+      'It lists each student as "Student 1", "Student 2", … in join order, with each topic\'s status, answers given and '
+      'last activity; it never returns session tokens, token hashes, session IDs or IP data.',
+      'The teacher page shows these as a class summary table, a mistakes list, and a per-student table, with a refresh '
+      'button; before anything is published it says there is nothing to show yet.'],
+     'learning/test_teacher_progress.py; web/e2e/teacher-progress.mjs'),
+    ('US-62', 'Sign up with a UVA email', 'teacher or student',
+     'to create an account with my @virginia.edu email, a password, my name and my role',
+     'my classes and progress follow me across devices', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['The sign-up form takes email, password (at least 10 characters), display name and role, with labelled fields.',
+      'Before sending, the form rejects addresses that do not end in exactly "@virginia.edu" (ignoring case), including "x@virginia.edu.evil.com" and "virginia.edu@gmail.com"; the server enforces the same rule (A1).',
+      'After sending, the page always says "Check your UVA email", whether or not the address already has an account.',
+      'Server errors are shown next to the field they name.'],
+     'web/src/app/test/auth.test.jsx'),
+    ('US-63', 'Verify my email at sign-up and on a new device', 'user',
+     'to confirm my email with a link, and enter an emailed 6-digit code when I sign in on a new device',
+     'only real UVA people get in', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['Opening the verification link signs the user in and goes to their dashboard; an expired or used link says so and offers to resend it.',
+      'When sign-in answers "code required", the page asks for the 6-digit code, accepts digits only, and shows wrong or expired code errors.',
+      'The browser keeps a random device ID so the server can remember the device for 30 days.'],
+     'web/src/app/test/auth.test.jsx'),
+    ('US-64', 'Sign in, sign out and reset my password', 'user',
+     'to sign in, sign out and reset a forgotten password',
+     'I can always get back into my account', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['Sign-in shows "Email or password is not correct" for bad credentials and a resend link for unverified accounts.',
+      '"Forgot password" always answers "If that account exists, we sent a reset link"; the reset page sets a new password and sends the user to sign in.',
+      'Signing out returns to the landing page; any 401 from the API sends the user to sign-in.'],
+     'web/src/app/test/auth.test.jsx'),
+    ('US-65', 'Retire the shared teacher password', 'teacher',
+     'the shared teacher password replaced by my own account',
+     'nobody else can act as me', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ["(A1/A2) Existing courses move into a named teacher's class as units; the shared password is removed after the React app and migration are accepted.",
+      'The React app has no shared-password screen; the legacy pages stay until the ported browser checks pass.'],
+     'planning/FINAL_REFRESH_API_CONTRACT.md'),
+    ('US-66', 'Delete my account and read the privacy notice', 'user',
+     'to see what is stored about me and to delete my account',
+     'I control my data under FERPA', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['Sign-up links a privacy notice that says what is stored, who can see it and how to ask for deletion.',
+      'Account settings delete the account only after the password is typed again; afterwards the user is signed out.'],
+     'web/src/app/test/auth.test.jsx'),
+    ('US-67', 'Create a class and invite students', 'teacher',
+     'to create a class, share one code or link, see and remove students, and regenerate the code',
+     'I never send a new code for each upload', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['The teacher dashboard lists classes and creates a class from a name.',
+      'The class page shows the 6-character code and a copyable share link, the roster, a remove button per student, and a "New code" button that warns the old code will stop working.'],
+     'web/src/app/test/classes.test.jsx'),
+    ('US-68', 'Add units to a class', 'teacher',
+     'to add each upload as a unit inside the class and rename, reorder or archive units',
+     'my class stays organised', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['The class page lists units in order with their status, adds a unit from a title, renames it, moves it up or down, and archives it.',
+      'Each unit opens its own upload, outline, review and publish flow.'],
+     'web/src/app/test/classes.test.jsx'),
+    ('US-69', 'See my classes and units as a student', 'student',
+     'to join a class once with its code or link and then see its units and my progress',
+     'I can pick up on any device', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['A signed-in student joins with a 6-character code or opens /join/<code>; an unknown code says so.',
+      'The student dashboard lists classes; each class lists its published units with "done of total" and due counts.'],
+     'web/src/app/test/classes.test.jsx'),
+    ('US-70', 'See how my class is doing across units', 'teacher',
+     "to see each student's progress in each unit by name",
+     'I know who is stuck', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['The class page has a progress table with a row per student and a column per unit, showing done of total and "needs review" clearly.'],
+     'web/src/app/test/classes.test.jsx'),
+    ('US-71', "Get my teacher's edits without losing progress", 'student',
+     'to see a notice when my teacher updated a unit I started, and keep my progress',
+     'I always study the current material', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['When /play returns an update, the unit page shows "Your teacher updated this unit" with the counts of new clips and changed questions, and dismissing it tells the server.',
+      'A "course_version" conflict while answering reloads the unit and keeps the answers the server kept.'],
+     'web/src/app/test/player.test.jsx'),
+    ('US-72', 'Set a topic cap and splitting instructions', 'teacher',
+     'to set the most topics I want (1 to 10) and say how to split my notes',
+     'the clips follow how I teach', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['The upload step has a topic cap from 1 to 10 and an optional instructions box (up to 1,000 characters).',
+      'It shows the estimated clips, minutes and cost before anything is generated.'],
+     'web/src/app/test/unit.test.jsx'),
+    ('US-73', 'Review the topic outline before generating', 'teacher',
+     'to see the proposed topics, with the reason when there are fewer than I asked for, and accept, edit or cancel',
+     'no credits are spent on the wrong topics', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['Every generation first shows the outline; the reason is shown when the notes support fewer topics than the cap.',
+      'The teacher can rename topics, change the instructions and re-run, accept, or cancel; the page says clip and voice generation starts only after accepting.'],
+     'web/src/app/test/unit.test.jsx'),
+    ('US-74', 'Pick a visual style per topic', 'teacher',
+     'to pick stick figure, whiteboard or props for each topic, defaulting to the unit style',
+     'each topic looks right', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ["The outline lets each topic override the unit's style; Premium-only styles are marked and cannot be chosen on Free."],
+     'web/src/app/test/unit.test.jsx'),
+    ('US-75', 'Pick a background per topic', 'teacher',
+     'to choose the scenery behind the character',
+     'clips feel varied', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['Backgrounds come from the catalog API; Free shows grass and sky as available and the rest as Premium.'],
+     'web/src/app/test/unit.test.jsx'),
+    ('US-76', 'Pick a character per topic', 'teacher',
+     'to choose a character with its own look, voice and writing style for each topic',
+     'students stay engaged', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ["The character picker shows each character's name and description and marks Premium ones; the choice is saved per topic."],
+     'web/src/app/test/unit.test.jsx'),
+    ('US-77', 'Use a fast, calm React app', 'user',
+     'one React app with clear navigation, shared components and a polished landing page',
+     'the product feels trustworthy', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['React and React Router run inside the existing Vite setup; every screen uses the shared Button, Input, Card, Modal, Toast, Nav, ProgressBar and EmptyState components.',
+      'Pages work at phone width, every control is reachable by keyboard with a visible focus ring, and motion respects "reduce motion".',
+      'Signed-out visitors see the landing page; teachers and students land on their own dashboards.'],
+     'web/src/app/test/shell.test.jsx; web/src/app/test/components.test.jsx'),
+    ('US-78', 'Port the browser checks to the React app', 'team',
+     'browser checks for the React flows before the old pages are removed',
+     'the rewrite does not break what works', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['web/e2e/react-app.mjs drives sign-up, verification, class creation, joining, the outline and the student loop in Chrome against the mock API.',
+      "(open) The legacy checks are ported against the real API once Member A's endpoints exist; old pages stay until then."],
+     'web/e2e/react-app.mjs'),
+    ('US-79', 'Join the Premium waitlist', 'teacher',
+     'to compare Free and Premium and join a waitlist',
+     'I hear when Premium launches', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['The Premium page shows the Free vs Premium table and "Coming soon" for the price; no payment form.',
+      'The waitlist form takes email, role and optional school, and confirms; admins can list sign-ups.'],
+     'web/src/app/test/pages.test.jsx'),
+    ('US-80', 'Send feedback', 'user',
+     'to send a 1–5 rating, a comment and optionally my email from any page',
+     'the team hears what to fix', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ["Anyone can send feedback; a signed-in user's email is filled in; text is required and limited to 2,000 characters.",
+      'Admins see feedback with rating and date filters, shown as plain text.'],
+     'web/src/app/test/pages.test.jsx'),
+    ('US-81', 'Take an interactive walkthrough', 'teacher or student',
+     'a tour of the app using pre-made content',
+     'I learn the app without waiting on AI or spending credits', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ["Teachers tour upload, topic cap, outline, pickers, generation and review, then the student side; students tour only the student side: clips, answering, a wrong answer's follow-up and new question, and due reviews.",
+      'The tour starts on first sign-in, can be skipped, can be replayed from Help, and makes no API calls except saving that it was seen.'],
+     'web/src/app/test/walkthrough.test.jsx'),
+    ('US-82', 'See real testimonials', 'visitor',
+     'to read quotes from real users who agreed to be quoted',
+     'I can trust the product', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['The landing page hides the testimonials section when there are no permitted quotes, and shows pilot results only when the API sends them. No quotes are made up.'],
+     'web/src/app/test/pages.test.jsx'),
+    ('US-83', 'Install ClipCademy from Chrome', 'user',
+     'to install the app from Chrome and get a clear offline screen',
+     'it opens like an app', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['A web app manifest (name, icons, theme colour, standalone) and a service worker that caches only the app shell; API calls and clips always use the network, and navigation shows an offline page with no connection.'],
+     'web/src/app/test/pwa.test.js'),
+    ('US-84', 'Fix what is confusing for real users', 'team',
+     'a walkthrough of the teacher and student flows written up with screenshots',
+     'we fix confusion before launch', 'R9', ['H1', 'H3'], 'web', 'Team Member B (screens); Team Member A (API)', 'in progress',
+     ['planning/UX_REVIEW.md lists findings from walking both flows, each with a fix or an issue.'],
+     'planning/UX_REVIEW.md'),
+    ('US-85', 'Watch lesson clips in a full-screen swipe feed', 'student',
+     'the lesson clips to fill my phone or laptop screen as a vertical feed I swipe, scroll or arrow through, one clip at a time',
+     'watching feels like the short videos I already watch, not a video stuck in a web page', 'R3', ['H1', 'H3'], 'student',
+     'Team Member B (screens)', 'in progress',
+     ['"Stuck? Watch the lesson clip" opens a full-screen black feed with one 9:16 clip per screen; on a laptop the clip fills the screen height, centred.',
+      'Swiping or scrolling snaps exactly one clip at a time; the Down arrow, Page Down and a "Next clip" button do the same on a laptop, and Up goes back.',
+      'The top shows a progress segment per clip and "Clip n of N"; the first clip shows a swipe hint until the student moves.',
+      '"Back to the question" and Escape return to the question with the chosen answer and confidence kept, and a refresh reopens the same clip.',
+      'Each clip that comes on screen is recorded as viewed once, so the teacher\'s progress counts it.'],
+     'web/src/app/test/feed.test.jsx'),
+    ('US-86', 'Have the feed move on by itself', 'student',
+     'the next clip to start when one ends, and the question to open when I pass the last clip',
+     'I can watch hands-free and land back on the question', 'R3', ['H1', 'H3'], 'student',
+     'Team Member B (screens)', 'in progress',
+     ['When a clip ends, the feed moves to the next clip after a short beat unless the student already moved; with reduced motion it jumps without animating.',
+      'After the last lesson clip an end card says "Let\'s see what you remember"; reaching it (by swiping or by itself) opens the question.',
+      'The follow-up clip after a mistake plays in the same feed, and passing it opens the new question.',
+      'Only the clip on screen plays; the others pause, and the clip pauses while the tab is hidden.'],
+     'web/src/app/test/feed.test.jsx'),
+    ('US-87', 'Control sound, captions and transcript in the feed', 'student',
+     'clips to start muted with one tap for sound, tap to pause, and side buttons for replay, captions and the transcript',
+     'I can watch in class or on the bus and still follow every word', 'R3', ['H1', 'H3'], 'student',
+     'Team Member B (screens)', 'in progress',
+     ['Clips autoplay muted with a "Tap for sound" button; once sound is on it stays on for later clips in this browser session.',
+      'Tapping the clip pauses or resumes it; Replay restarts it from the beginning.',
+      'Clips have burned-in word captions, so the caption track is off by default; the Captions button turns it on or off above the bottom bar, shows its state, and the choice is remembered.',
+      'The Transcript button opens the clip\'s transcript over the feed and pauses it; closing resumes playback.',
+      'A clip that fails to load says "Clip unavailable. Read the transcript below, then carry on.", shows the transcript and a Retry button, and the rest of the feed still works.'],
+     'web/src/app/test/feed.test.jsx'),
 ]
 
 AREA_LABELS = {'student': 'area: student app', 'ai': 'area: AI', 'content': 'area: content & video',
-               'review': 'area: content review', 'research': 'area: study data', 'hosting': 'area: hosting'}
+               'review': 'area: content review', 'research': 'area: study data', 'hosting': 'area: hosting', 'web': 'area: web app'}
 STATUS_LABELS = {'built': 'status: built in Alpha', 'in progress': 'status: in progress', 'proposed': 'status: proposed'}
 
 
@@ -515,6 +783,11 @@ def markdown():
         ('Topic breakdown on the teacher page', 'US-47'),
         ('Home page: class code or teacher sign-in', 'US-48'),
         ('Biology lessons under class code BIO101', 'US-49'),
+        ('Recall-first course flow, confidence and explanatory feedback', 'US-55'),
+        ('Member B: recovery and clip-unavailable fallback, draft review, showcase, release gate, pilot documents', 'US-56, US-57, US-58, US-59, US-60'),
+        ('Teacher view of class progress, mistakes, confidence and anonymous students', 'US-61'),
+        ('Final refresh, Member B: React app, accounts, classes and units, outline, pickers, player, walkthrough, feedback, Premium, PWA', 'US-62, US-63, US-64, US-65, US-66, US-67, US-68, US-69, US-70, US-71, US-72, US-73, US-74, US-75, US-76, US-77, US-78, US-79, US-80, US-81, US-82, US-83, US-84'),
+        ('Final refresh: TikTok-style swipe feed in the React player (ported from the Alpha feed)', 'US-85, US-86, US-87'),
     ]
     out += [f'| {a} | {b} |' for a, b in coverage]
     covered = {x.strip() for _, b in coverage for x in b.split(',')}
@@ -531,7 +804,8 @@ def gh(*args, input_text=None):
     return subprocess.run(['gh', *args, '--repo', REPO], input=input_text, text=True, capture_output=True, check=True).stdout
 
 
-def create_issues():
+def create_issues(only=()):
+    """Create the missing issues; with `only`, just those story IDs."""
     labels = {'user-story': '1D76DB'} | {v: 'C5DEF5' for v in AREA_LABELS.values()} | \
              {v: 'BFD4F2' for v in STATUS_LABELS.values()} | {r[0]: 'FBCA04' for r in REQUIREMENTS}
     existing_labels = {l['name'] for l in json.loads(gh('label', 'list', '--limit', '200', '--json', 'name'))}
@@ -540,6 +814,8 @@ def create_issues():
             gh('label', 'create', name, '--color', color)
     titles = {i['title'] for i in json.loads(gh('issue', 'list', '--state', 'all', '--limit', '500', '--json', 'title'))}
     for s in STORIES:
+        if only and s[0] not in only:
+            continue
         title = f'{s[0]}: {s[1]}'
         if title in titles:
             print('exists ', title)
@@ -554,4 +830,6 @@ if __name__ == '__main__':
     (HERE / 'USER_STORIES.md').write_text(markdown(), encoding='utf-8')
     print(f'wrote planning/USER_STORIES.md: {len(STORIES)} stories')
     if '--issues' in sys.argv:
-        create_issues()
+        # --only US-85,US-86 creates just those stories' issues
+        only = sys.argv[sys.argv.index('--only') + 1].split(',') if '--only' in sys.argv else ()
+        create_issues(only)

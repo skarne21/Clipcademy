@@ -21,6 +21,7 @@ change, the MVP hypothesis and validation analysis in [validation-plan.md](../Co
 | R6 | **Built-in measurement of the hypotheses** | Every action is logged with participant code and build ID so H1–H3 and the engagement metrics (completion, drop-off, auto vs. manual swipes, time on app) can be computed from events.csv. | H1, H2, H3 |  |
 | R7 | **Proposed AI: LLM-assisted script and question drafting, human-approved** | An LLM drafts clip scripts and questions offline from the lecture excerpts; a reviewer edits and approves them before anything is rendered or shown. No LLM output ever reaches a student unreviewed. Team_Spec lists this as a later step ("automatic script writing … after the reviewed flow works"); it needs a team decision. | H2 | **Yes** |
 | R8 | **Any course becomes stick-figure clips** | An instructor imports a class's material (lecture PDFs or notes) and Gemini breaks it into short, source-linked stick-figure clips drawn with general-purpose scenes, so ClipCademy is not limited to the four biology topics. Generated clips and questions go straight to the class (the teacher can delete any), and the existing 35 clips are never changed. | H2 | **Yes** |
+| R9 | **Final refresh: UVA accounts, classes with units, and a React app** | Teachers and students sign in with verified @virginia.edu accounts. A teacher runs a class with one code and adds each upload as a unit; teachers choose topic counts, styles and characters, review an outline before paid generation, and students keep their progress on any device. The app is rebuilt in React, installable from Chrome, with feedback, Premium waitlist and walkthrough pages (planning/FINAL_REFRESH_SPEC.md). | H1, H3 | **Yes** |
 
 ### Core AI integration
 
@@ -743,6 +744,466 @@ Acceptance criteria:
 
 Evidence: learning/test_biology_class.py; live check on localhost
 
+### US-55: Recall first, confidence, and explanatory feedback
+
+> As a student, I want to try a course question before watching the lesson, record how sure I was, and understand why my answer was or was not correct, so that I can practise recalling the idea and notice when I am guessing.
+
+Requirement R1 · Hypotheses H2 · Owner Member 3 · Status **built** · GitHub issue [#96](https://github.com/skarne21/Clipcademy/issues/96)
+
+Acceptance criteria:
+
+1. A fresh objective opens on its first required question before any intro clip.
+2. Intro clips remain available from the question screen and return me to the same question.
+3. I select Sure, Unsure, or Guessed before checking; confidence is submitted with the attempt and survives refresh.
+4. The course API returns structured JSON 400 for missing or unsupported confidence; BIO101 legacy grading remains compatible.
+5. Feedback shows my selected answer and explains why it is correct or why it does not fit.
+6. Wrong answers still play the mapped follow-up and lead to a fresh retry; progress resumes at the saved step.
+
+Evidence: learning/test_course_loop.py; web/e2e/class-loop.mjs; npm run build
+
+### US-56: Question-first practice that recovers from refreshes, other tabs and missing clips
+
+> As a student, I want every topic to start on its question, to come back from a lesson clip to the same question with my choices kept, and to carry on when my saved progress is lost, another tab moved on, or a clip will not play, so that I always practise recall first and never lose my place or get stuck.
+
+Requirement R1 · Hypotheses H1, H2 · Owner Team Member B · Status **in progress** · GitHub issue [#102](https://github.com/skarne21/Clipcademy/issues/102)
+
+Acceptance criteria:
+
+1. A topic opens on its question, never on a clip; the home page offers Start or Continue and shows topics finished; the question screen shows question n of N.
+2. Opening the lesson clip from a question and coming back keeps the chosen answer and confidence selected, also after a refresh.
+3. A missing follow-up clip, or a clip that fails to load, shows "Clip unavailable" with the explanation as text, and the retry question stays available.
+4. On load and after a refused answer the page reads the server's grading state (`POST /courses/<code>/progress` with the session token, or the STATE_CONFLICT snapshot) and resumes where grading is, with a plain message; it never silently resets progress.
+5. Restart clears the topic on the server too (`POST /courses/<code>/restart`) and moves its revision on, so a finished topic can be practised again and a stale tab gets a conflict.
+6. The page says progress is tied to this browser and cannot be recovered after clearing data or switching device; the BIO101 alpha class is labelled as separate from pilot classes.
+7. (open, needs Member A grading state A2) Reaching needs_review does not drop the topic's remaining required questions.
+8. (open, needs Member A generation A4) Exactly three required questions per lecture.
+
+Evidence: learning/test_pilot_review_and_progress.py (Progress); web/e2e/class-loop.mjs
+
+### US-57: Approve or reject a draft, with stale reviews refused and review effort recorded
+
+> As a teacher, I want to see what a draft contains and what is missing, to approve or reject it, and to be stopped if the draft changed while I was reviewing, so that only the content I actually checked reaches students, and review time is measured.
+
+Requirement R5 · Hypotheses H2 · Owner Team Member B · Status **built** · GitHub issue [#103](https://github.com/skarne21/Clipcademy/issues/103)
+
+Acceptance criteria:
+
+1. The draft shows, per topic, intro clips, required and retry questions, follow-up clips per mistake, and gaps (missing follow-up clips, captions, transcripts, sources).
+2. Approve and reject send the reviewed manifest hash in `If-Match` (Member A, A1); a review of a replaced draft returns 409 `REVIEW_STALE` and the page asks the teacher to reload; nothing is published.
+3. Reject needs a reviewer name and a reason, discards the draft, and leaves the published class unchanged.
+4. Each decision records reviewer, checklist, corrections, reason, review time measured in the tab, and time from first upload to decision, shown as review history.
+5. The page says PDF quotes need a manual check against the cited page and that automated checks do not prove correctness.
+
+Evidence: learning/test_pilot_review_and_progress.py (Review); web/e2e/teacher-review.mjs
+
+### US-58: A showcase class that resets in one command and passes a preflight
+
+> As a presenter, I want a sample class with a fixed code that I can reset between visitors without any AI calls, and one command that checks the server, every clip and the disk, so that guests can try ClipCademy at the showcase and I know it works before they arrive.
+
+Requirement R8 · Hypotheses H1 · Owner Team Member B · Status **built** · GitHub issue [#104](https://github.com/skarne21/Clipcademy/issues/104)
+
+Acceptance criteria:
+
+1. `learning/demo.py reset` seeds class `TRYME2` as a versioned, hash-checked course from the rendered biology clips with no Gemini or ElevenLabs call, removes and re-seeds only the demo course, and refuses to run without a named reviewer or with a code another class uses.
+2. The demo goes through the same draft, hash and publish path as a teacher's class, so its review record names the reviewer.
+3. `learning/preflight.py` checks the pages, that teacher routes need the password, the class route, byte-range playback of every clip, every caption file, and the data folder; each failure says what to do and no secret is printed.
+4. `web/e2e/showcase.mjs` walks the visitor path on a real server at 320 px with reduced motion: question first, wrong answer, feedback, follow-up clip loads, fresh retry, next question.
+5. README.md and DEPLOY.md describe private drafts, teacher approval and the showcase steps the same way.
+6. (open, needs a deployment) The visitor path passes on the deployed showcase build.
+
+Evidence: learning/test_showcase.py; web/e2e/showcase.mjs (CI showcase step); manual run on localhost:8010
+
+### US-59: A release record, restore rehearsal and transition table for every build
+
+> As a maintainer, I want every build to produce a release record, a tested backup and restore, and a table of grading transitions, so that a release is reproducible, a bad deploy can be undone, and no gate is silently skipped.
+
+Requirement R8 · Hypotheses H1 · Owner Team Member B · Status **in progress** · GitHub issue [#105](https://github.com/skarne21/Clipcademy/issues/105)
+
+Acceptance criteria:
+
+1. CI runs the showcase gate and writes `release-evidence/record.json` and `record.md` with commit, build ID, each gate's pass/fail/skip and the smoke result.
+2. Gates only a person can do (real phones, provider canary, restore on a pilot copy, on-call owner, deployed teacher flow) are listed as "needs a person" and keep the build from being marked releasable.
+3. `learning/backup.py` backs up databases and media together, restores only into an empty folder, and verifies hashes and SQLite integrity; a rehearsal restores and serves the same class and progress.
+4. A table test covers each grading (state, event) pair, including exhausted retry pools and two objectives in remediation.
+5. (open, needs Member A) Load check under concurrency limits, provider failure canary, migration tests, due-set rows.
+6. (open, needs a person) Real-device checks, restore rehearsal on pilot data, on-call owner.
+
+Evidence: learning/test_release.py; learning/release_record.py; planning/RELEASE_RUNBOOK.md
+
+### US-60: Pilot protocol, review packet, data inventory and business case drafted
+
+> As a team, I want the pilot's preregistration, content review packet, data inventory, business case and readout drafted from the spec, so that recruitment waits until every human gate is decided and the pilot ends with evidence, not impressions.
+
+Requirement R6 · Hypotheses H2, H3 · Owner Team Member B · Status **in progress** · GitHub issue [#106](https://github.com/skarne21/Clipcademy/issues/106)
+
+Acceptance criteria:
+
+1. `planning/pilot/` holds a preregistration draft, content review packet, data inventory of the current build, business case template and readout template; every decision a person must make is marked "Decision needed".
+2. The data inventory states what the current code stores and sends, including gaps against the spec.
+3. (open, needs people) Preregistration locked, content reviewed, vendor terms confirmed, consent/IRB answer, business case filled in, priced ask recorded.
+
+Evidence: planning/pilot/*.md
+
+### US-61: See how my class is doing
+
+> As a teacher, I want to see, for the published class, how many students joined and answered, how each topic is going, which mistakes come up most, how sure students were, and where each anonymous student is, so that I know which ideas to revisit in class and who is stuck, without collecting student names.
+
+Requirement R6 · Hypotheses H2, H3 · Owner Team Member B · Status **built**
+
+Acceptance criteria:
+
+1. `GET /teacher/courses/<id>/progress` (teacher sign-in required) reports the active published version: students joined, students who answered at least one question, and students still on an older version.
+2. For each topic it reports how many students have not started, are in progress, are complete or need review, the number of answers, the first-try correct rate, and how often each mistake was chosen.
+3. It reports answers by confidence (sure, unsure, guessed) split into right and wrong, so "sure but wrong" is visible.
+4. It lists each student as "Student 1", "Student 2", … in join order, with each topic's status, answers given and last activity; it never returns session tokens, token hashes, session IDs or IP data.
+5. The teacher page shows these as a class summary table, a mistakes list, and a per-student table, with a refresh button; before anything is published it says there is nothing to show yet.
+
+Evidence: learning/test_teacher_progress.py; web/e2e/teacher-progress.mjs
+
+### US-62: Sign up with a UVA email
+
+> As a teacher or student, I want to create an account with my @virginia.edu email, a password, my name and my role, so that my classes and progress follow me across devices.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#107](https://github.com/skarne21/Clipcademy/issues/107)
+
+Acceptance criteria:
+
+1. The sign-up form takes email, password (at least 10 characters), display name and role, with labelled fields.
+2. Before sending, the form rejects addresses that do not end in exactly "@virginia.edu" (ignoring case), including "x@virginia.edu.evil.com" and "virginia.edu@gmail.com"; the server enforces the same rule (A1).
+3. After sending, the page always says "Check your UVA email", whether or not the address already has an account.
+4. Server errors are shown next to the field they name.
+
+Evidence: web/src/app/test/auth.test.jsx
+
+### US-63: Verify my email at sign-up and on a new device
+
+> As a user, I want to confirm my email with a link, and enter an emailed 6-digit code when I sign in on a new device, so that only real UVA people get in.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#108](https://github.com/skarne21/Clipcademy/issues/108)
+
+Acceptance criteria:
+
+1. Opening the verification link signs the user in and goes to their dashboard; an expired or used link says so and offers to resend it.
+2. When sign-in answers "code required", the page asks for the 6-digit code, accepts digits only, and shows wrong or expired code errors.
+3. The browser keeps a random device ID so the server can remember the device for 30 days.
+
+Evidence: web/src/app/test/auth.test.jsx
+
+### US-64: Sign in, sign out and reset my password
+
+> As a user, I want to sign in, sign out and reset a forgotten password, so that I can always get back into my account.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#109](https://github.com/skarne21/Clipcademy/issues/109)
+
+Acceptance criteria:
+
+1. Sign-in shows "Email or password is not correct" for bad credentials and a resend link for unverified accounts.
+2. "Forgot password" always answers "If that account exists, we sent a reset link"; the reset page sets a new password and sends the user to sign in.
+3. Signing out returns to the landing page; any 401 from the API sends the user to sign-in.
+
+Evidence: web/src/app/test/auth.test.jsx
+
+### US-65: Retire the shared teacher password
+
+> As a teacher, I want the shared teacher password replaced by my own account, so that nobody else can act as me.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#110](https://github.com/skarne21/Clipcademy/issues/110)
+
+Acceptance criteria:
+
+1. (A1/A2) Existing courses move into a named teacher's class as units; the shared password is removed after the React app and migration are accepted.
+2. The React app has no shared-password screen; the legacy pages stay until the ported browser checks pass.
+
+Evidence: planning/FINAL_REFRESH_API_CONTRACT.md
+
+### US-66: Delete my account and read the privacy notice
+
+> As a user, I want to see what is stored about me and to delete my account, so that I control my data under FERPA.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#111](https://github.com/skarne21/Clipcademy/issues/111)
+
+Acceptance criteria:
+
+1. Sign-up links a privacy notice that says what is stored, who can see it and how to ask for deletion.
+2. Account settings delete the account only after the password is typed again; afterwards the user is signed out.
+
+Evidence: web/src/app/test/auth.test.jsx
+
+### US-67: Create a class and invite students
+
+> As a teacher, I want to create a class, share one code or link, see and remove students, and regenerate the code, so that I never send a new code for each upload.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#112](https://github.com/skarne21/Clipcademy/issues/112)
+
+Acceptance criteria:
+
+1. The teacher dashboard lists classes and creates a class from a name.
+2. The class page shows the 6-character code and a copyable share link, the roster, a remove button per student, and a "New code" button that warns the old code will stop working.
+
+Evidence: web/src/app/test/classes.test.jsx
+
+### US-68: Add units to a class
+
+> As a teacher, I want to add each upload as a unit inside the class and rename, reorder or archive units, so that my class stays organised.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#113](https://github.com/skarne21/Clipcademy/issues/113)
+
+Acceptance criteria:
+
+1. The class page lists units in order with their status, adds a unit from a title, renames it, moves it up or down, and archives it.
+2. Each unit opens its own upload, outline, review and publish flow.
+
+Evidence: web/src/app/test/classes.test.jsx
+
+### US-69: See my classes and units as a student
+
+> As a student, I want to join a class once with its code or link and then see its units and my progress, so that I can pick up on any device.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#114](https://github.com/skarne21/Clipcademy/issues/114)
+
+Acceptance criteria:
+
+1. A signed-in student joins with a 6-character code or opens /join/<code>; an unknown code says so.
+2. The student dashboard lists classes; each class lists its published units with "done of total" and due counts.
+
+Evidence: web/src/app/test/classes.test.jsx
+
+### US-70: See how my class is doing across units
+
+> As a teacher, I want to see each student's progress in each unit by name, so that I know who is stuck.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#115](https://github.com/skarne21/Clipcademy/issues/115)
+
+Acceptance criteria:
+
+1. The class page has a progress table with a row per student and a column per unit, showing done of total and "needs review" clearly.
+
+Evidence: web/src/app/test/classes.test.jsx
+
+### US-71: Get my teacher's edits without losing progress
+
+> As a student, I want to see a notice when my teacher updated a unit I started, and keep my progress, so that I always study the current material.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#116](https://github.com/skarne21/Clipcademy/issues/116)
+
+Acceptance criteria:
+
+1. When /play returns an update, the unit page shows "Your teacher updated this unit" with the counts of new clips and changed questions, and dismissing it tells the server.
+2. A "course_version" conflict while answering reloads the unit and keeps the answers the server kept.
+
+Evidence: web/src/app/test/player.test.jsx
+
+### US-72: Set a topic cap and splitting instructions
+
+> As a teacher, I want to set the most topics I want (1 to 10) and say how to split my notes, so that the clips follow how I teach.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#117](https://github.com/skarne21/Clipcademy/issues/117)
+
+Acceptance criteria:
+
+1. The upload step has a topic cap from 1 to 10 and an optional instructions box (up to 1,000 characters).
+2. It shows the estimated clips, minutes and cost before anything is generated.
+
+Evidence: web/src/app/test/unit.test.jsx
+
+### US-73: Review the topic outline before generating
+
+> As a teacher, I want to see the proposed topics, with the reason when there are fewer than I asked for, and accept, edit or cancel, so that no credits are spent on the wrong topics.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#118](https://github.com/skarne21/Clipcademy/issues/118)
+
+Acceptance criteria:
+
+1. Every generation first shows the outline; the reason is shown when the notes support fewer topics than the cap.
+2. The teacher can rename topics, change the instructions and re-run, accept, or cancel; the page says clip and voice generation starts only after accepting.
+
+Evidence: web/src/app/test/unit.test.jsx
+
+### US-74: Pick a visual style per topic
+
+> As a teacher, I want to pick stick figure, whiteboard or props for each topic, defaulting to the unit style, so that each topic looks right.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#119](https://github.com/skarne21/Clipcademy/issues/119)
+
+Acceptance criteria:
+
+1. The outline lets each topic override the unit's style; Premium-only styles are marked and cannot be chosen on Free.
+
+Evidence: web/src/app/test/unit.test.jsx
+
+### US-75: Pick a background per topic
+
+> As a teacher, I want to choose the scenery behind the character, so that clips feel varied.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#120](https://github.com/skarne21/Clipcademy/issues/120)
+
+Acceptance criteria:
+
+1. Backgrounds come from the catalog API; Free shows grass and sky as available and the rest as Premium.
+
+Evidence: web/src/app/test/unit.test.jsx
+
+### US-76: Pick a character per topic
+
+> As a teacher, I want to choose a character with its own look, voice and writing style for each topic, so that students stay engaged.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#121](https://github.com/skarne21/Clipcademy/issues/121)
+
+Acceptance criteria:
+
+1. The character picker shows each character's name and description and marks Premium ones; the choice is saved per topic.
+
+Evidence: web/src/app/test/unit.test.jsx
+
+### US-77: Use a fast, calm React app
+
+> As a user, I want one React app with clear navigation, shared components and a polished landing page, so that the product feels trustworthy.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress**
+
+Acceptance criteria:
+
+1. React and React Router run inside the existing Vite setup; every screen uses the shared Button, Input, Card, Modal, Toast, Nav, ProgressBar and EmptyState components.
+2. Pages work at phone width, every control is reachable by keyboard with a visible focus ring, and motion respects "reduce motion".
+3. Signed-out visitors see the landing page; teachers and students land on their own dashboards.
+
+Evidence: web/src/app/test/shell.test.jsx; web/src/app/test/components.test.jsx
+
+### US-78: Port the browser checks to the React app
+
+> As a team, I want browser checks for the React flows before the old pages are removed, so that the rewrite does not break what works.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress**
+
+Acceptance criteria:
+
+1. web/e2e/react-app.mjs drives sign-up, verification, class creation, joining, the outline and the student loop in Chrome against the mock API.
+2. (open) The legacy checks are ported against the real API once Member A's endpoints exist; old pages stay until then.
+
+Evidence: web/e2e/react-app.mjs
+
+### US-79: Join the Premium waitlist
+
+> As a teacher, I want to compare Free and Premium and join a waitlist, so that I hear when Premium launches.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#122](https://github.com/skarne21/Clipcademy/issues/122)
+
+Acceptance criteria:
+
+1. The Premium page shows the Free vs Premium table and "Coming soon" for the price; no payment form.
+2. The waitlist form takes email, role and optional school, and confirms; admins can list sign-ups.
+
+Evidence: web/src/app/test/pages.test.jsx
+
+### US-80: Send feedback
+
+> As a user, I want to send a 1–5 rating, a comment and optionally my email from any page, so that the team hears what to fix.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#123](https://github.com/skarne21/Clipcademy/issues/123)
+
+Acceptance criteria:
+
+1. Anyone can send feedback; a signed-in user's email is filled in; text is required and limited to 2,000 characters.
+2. Admins see feedback with rating and date filters, shown as plain text.
+
+Evidence: web/src/app/test/pages.test.jsx
+
+### US-81: Take an interactive walkthrough
+
+> As a teacher or student, I want a tour of the app using pre-made content, so that I learn the app without waiting on AI or spending credits.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress**
+
+Acceptance criteria:
+
+1. Teachers tour upload, topic cap, outline, pickers, generation and review, then the student side; students tour only the student side: clips, answering, a wrong answer's follow-up and new question, and due reviews.
+2. The tour starts on first sign-in, can be skipped, can be replayed from Help, and makes no API calls except saving that it was seen.
+
+Evidence: web/src/app/test/walkthrough.test.jsx
+
+### US-82: See real testimonials
+
+> As a visitor, I want to read quotes from real users who agreed to be quoted, so that I can trust the product.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#124](https://github.com/skarne21/Clipcademy/issues/124)
+
+Acceptance criteria:
+
+1. The landing page hides the testimonials section when there are no permitted quotes, and shows pilot results only when the API sends them. No quotes are made up.
+
+Evidence: web/src/app/test/pages.test.jsx
+
+### US-83: Install ClipCademy from Chrome
+
+> As a user, I want to install the app from Chrome and get a clear offline screen, so that it opens like an app.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress**
+
+Acceptance criteria:
+
+1. A web app manifest (name, icons, theme colour, standalone) and a service worker that caches only the app shell; API calls and clips always use the network, and navigation shows an offline page with no connection.
+
+Evidence: web/src/app/test/pwa.test.js
+
+### US-84: Fix what is confusing for real users
+
+> As a team, I want a walkthrough of the teacher and student flows written up with screenshots, so that we fix confusion before launch.
+
+Requirement R9 · Hypotheses H1, H3 · Owner Team Member B (screens); Team Member A (API) · Status **in progress** · GitHub issue [#125](https://github.com/skarne21/Clipcademy/issues/125)
+
+Acceptance criteria:
+
+1. planning/UX_REVIEW.md lists findings from walking both flows, each with a fix or an issue.
+
+Evidence: planning/UX_REVIEW.md
+
+### US-85: Watch lesson clips in a full-screen swipe feed
+
+> As a student, I want the lesson clips to fill my phone or laptop screen as a vertical feed I swipe, scroll or arrow through, one clip at a time, so that watching feels like the short videos I already watch, not a video stuck in a web page.
+
+Requirement R3 · Hypotheses H1, H3 · Owner Team Member B (screens) · Status **in progress** · GitHub issue [#155](https://github.com/skarne21/Clipcademy/issues/155)
+
+Acceptance criteria:
+
+1. "Stuck? Watch the lesson clip" opens a full-screen black feed with one 9:16 clip per screen; on a laptop the clip fills the screen height, centred.
+2. Swiping or scrolling snaps exactly one clip at a time; the Down arrow, Page Down and a "Next clip" button do the same on a laptop, and Up goes back.
+3. The top shows a progress segment per clip and "Clip n of N"; the first clip shows a swipe hint until the student moves.
+4. "Back to the question" and Escape return to the question with the chosen answer and confidence kept, and a refresh reopens the same clip.
+5. Each clip that comes on screen is recorded as viewed once, so the teacher's progress counts it.
+
+Evidence: web/src/app/test/feed.test.jsx
+
+### US-86: Have the feed move on by itself
+
+> As a student, I want the next clip to start when one ends, and the question to open when I pass the last clip, so that I can watch hands-free and land back on the question.
+
+Requirement R3 · Hypotheses H1, H3 · Owner Team Member B (screens) · Status **in progress** · GitHub issue [#156](https://github.com/skarne21/Clipcademy/issues/156)
+
+Acceptance criteria:
+
+1. When a clip ends, the feed moves to the next clip after a short beat unless the student already moved; with reduced motion it jumps without animating.
+2. After the last lesson clip an end card says "Let's see what you remember"; reaching it (by swiping or by itself) opens the question.
+3. The follow-up clip after a mistake plays in the same feed, and passing it opens the new question.
+4. Only the clip on screen plays; the others pause, and the clip pauses while the tab is hidden.
+
+Evidence: web/src/app/test/feed.test.jsx
+
+### US-87: Control sound, captions and transcript in the feed
+
+> As a student, I want clips to start muted with one tap for sound, tap to pause, and side buttons for replay, captions and the transcript, so that I can watch in class or on the bus and still follow every word.
+
+Requirement R3 · Hypotheses H1, H3 · Owner Team Member B (screens) · Status **in progress** · GitHub issue [#157](https://github.com/skarne21/Clipcademy/issues/157)
+
+Acceptance criteria:
+
+1. Clips autoplay muted with a "Tap for sound" button; once sound is on it stays on for later clips in this browser session.
+2. Tapping the clip pauses or resumes it; Replay restarts it from the beginning.
+3. Clips have burned-in word captions, so the caption track is off by default; the Captions button turns it on or off above the bottom bar, shows its state, and the choice is remembered.
+4. The Transcript button opens the clip's transcript over the feed and pauses it; closing resumes playback.
+5. A clip that fails to load says "Clip unavailable. Read the transcript below, then carry on.", shows the transcript and a Retry button, and the rest of the feed still works.
+
+Evidence: web/src/app/test/feed.test.jsx
+
 ## 3. Coverage of planned Alpha functionality
 
 | Alpha functionality (Team_Spec, notes.md) | Stories |
@@ -774,5 +1235,10 @@ Evidence: learning/test_biology_class.py; live check on localhost
 | Topic breakdown on the teacher page | US-47 |
 | Home page: class code or teacher sign-in | US-48 |
 | Biology lessons under class code BIO101 | US-49 |
+| Recall-first course flow, confidence and explanatory feedback | US-55 |
+| Member B: recovery and clip-unavailable fallback, draft review, showcase, release gate, pilot documents | US-56, US-57, US-58, US-59, US-60 |
+| Teacher view of class progress, mistakes, confidence and anonymous students | US-61 |
+| Final refresh, Member B: React app, accounts, classes and units, outline, pickers, player, walkthrough, feedback, Premium, PWA | US-62, US-63, US-64, US-65, US-66, US-67, US-68, US-69, US-70, US-71, US-72, US-73, US-74, US-75, US-76, US-77, US-78, US-79, US-80, US-81, US-82, US-83, US-84 |
+| Final refresh: TikTok-style swipe feed in the React player (ported from the Alpha feed) | US-85, US-86, US-87 |
 
-Totals: 8 requirements, 49 user stories (47 built, 1 in progress, 1 proposed), 175 acceptance criteria. One GitHub issue per story, labelled `user-story`, its area, its status, and its requirement.
+Totals: 9 requirements, 82 user stories (51 built, 30 in progress, 1 proposed), 272 acceptance criteria. One GitHub issue per story, labelled `user-story`, its area, its status, and its requirement.

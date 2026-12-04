@@ -315,6 +315,42 @@ body.teach #app {
   opacity: 1;
 }
 
+.confidence-field {
+  border: 0;
+  margin: 0 0 1rem;
+  padding: 0;
+}
+
+.confidence-field legend {
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+.confidence-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.confidence-button {
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+}
+
+.confidence-button[aria-pressed='true'] {
+  border: 2px solid var(--accent);
+  background: var(--sunken);
+}
+
+.feedback-explanation {
+  max-width: 44rem;
+}
+
 .verdict {
   font-weight: 700;
   margin-bottom: 0.25rem;
@@ -340,4 +376,71 @@ body.teach #app {
   .inline-form {
     flex-direction: column;
   }
+}
+
+/* B1: a clip that could not play, said plainly; the next step stays available. */
+.notice {
+  margin: 0.75rem 0;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--line);
+  border-left: 4px solid var(--no);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.bar-inline {
+  display: flex;
+  gap: 0.75rem;
+  margin: 1rem 0;
+}
+
+.bar-inline button {
+  flex: 1;
+  max-width: 24rem;
+}
+
+/* B3: what a draft has and is missing, and the reject form. */
+.completeness {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.5rem 0 1rem;
+  font-size: 0.9375rem;
+}
+
+.completeness th,
+.completeness td {
+  text-align: left;
+  padding: 0.4rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+.problem {
+  color: var(--no);
+}
+
+.review-actions {
+  display: grid;
+  gap: 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  margin-top: 1rem;
+}
+
+.review-actions fieldset {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.field.area {
+  min-height: 5rem;
+  padding: 0.5rem 0.75rem;
+  resize: vertical;
 }

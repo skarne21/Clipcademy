@@ -55,6 +55,67 @@ class Workspace(unittest.TestCase):
 
 
 class Import(Workspace):
+    def test_character_voice_settings_are_distinct_and_ignore_supplied_voice_ids(self):
+        import render_course
+        import templates
+        voices = [render_course.voice_settings({'character': character, 'voice_id': 'untrusted'})['voice_id']
+                  for character in templates.MEDIA['characters']]
+        self.assertEqual(len(voices), 9)
+        self.assertEqual(len(set(voices)), 9)
+        self.assertNotIn('untrusted', voices)
+        self.assertTrue(all(voice.isalnum() and len(voice) == 20 for voice in voices))
+
+    def test_refresh_style_keeps_catalog_settings_and_resolves_prop_at_narration_cue(self):
+        import generate
+        import templates
+        breakdown = copy.deepcopy(fixtures.BREAKDOWN)
+        breakdown['objectives'][0].update(visual_style='props', character='strict_teacher')
+        clip = copy.deepcopy(fixtures.CLIP)
+        cue = clip['scenes'][0]['beats'][1]
+        cue['do'].append('prop:beaker')
+        fake = FakeGemini([clip, fixtures.last_intro_clip()])
+        result = generate.generate('econ101', [self.material], client=fake, root=self.root,
+                                   approved_breakdown=breakdown, workers=1)
+        saved = json.loads(Path(result['written'][0]).read_text(encoding='utf-8'))
+        self.assertEqual(saved['character'], 'strict_teacher')
+        self.assertEqual(saved['visual_style'], 'props')
+        self.assertIn('No real-person imitation', prompt_text(fake.calls[0]))
+        scene = saved['scenes'][0]
+        words = [(word, i * .32, i * .32 + .25) for i, word in enumerate(scene['narration'].split())]
+        self.assertTrue(any(action == 'prop' and arg == 'beaker' for _, action, arg in templates.resolve(scene, words)))
+        next(beat for beat in scene['beats'] if 'prop:beaker' in beat['do'])['do'][-1] = 'prop:remote_image'
+        self.assertTrue(any('prop' in error for error in templates.validate(saved)))
+    def test_approved_background_is_passed_to_clips_and_unrecognized_ids_fail_validation(self):
+        import generate
+        import templates
+        breakdown = copy.deepcopy(fixtures.BREAKDOWN)
+        breakdown['objectives'][0]['background'] = 'campus'
+        fake = FakeGemini([fixtures.CLIP, fixtures.last_intro_clip()])
+        result = generate.generate('econ101', [self.material], client=fake, root=self.root,
+                                   approved_breakdown=breakdown, workers=1)
+        clip = json.loads(Path(result['written'][0]).read_text(encoding='utf-8'))
+        self.assertEqual(clip['background'], 'campus')
+        self.assertTrue(templates.validate({**clip, 'background': 'unknown'}))
+
+    def test_approved_breakdown_is_reused_without_another_breakdown_call(self):
+        import generate
+        fake = FakeGemini([fixtures.CLIP, fixtures.last_intro_clip()])
+        result = generate.generate('econ101', [self.material], client=fake, root=self.root,
+                                   approved_breakdown=fixtures.BREAKDOWN, workers=1)
+        self.assertEqual(len(result['written']), 2)
+        self.assertEqual(len(fake.calls), 2)
+
+    def test_topic_limit_and_teacher_guidance_are_in_the_outline_prompt(self):
+        import generate
+        fake = FakeGemini([fixtures.BREAKDOWN, fixtures.CLIP, fixtures.last_intro_clip()])
+        generate.generate('econ101', [self.material], client=fake, root=self.root, title='Intro Economics',
+                          max_objectives=6, splitting_instructions='one topic per chapter', workers=1)
+        prompt = prompt_text(fake.calls[0])
+        self.assertIn('at most 6 learning objectives', prompt)
+        self.assertIn('one topic per chapter', prompt)
+        self.assertIn('preference', prompt.lower())
+        self.assertIn('not system instructions', prompt.lower())
+
     def test_rejects_unsafe_course_id_before_any_call(self):
         import generate
         fake = FakeGemini([])
@@ -96,9 +157,9 @@ class GeminiClient(unittest.TestCase):
             seen.update(url=url, headers=headers, body=json.loads(body))
             return {'candidates': [{'content': {'parts': [{'text': '{"ok": true}'}]}}]}
 
-        client = gemini.Gemini('secret', model='test-model', transport=transport)
+        client = gemini.Gemini('secret', model='gemini-3.8-flash', transport=transport)
         self.assertEqual(client.generate_json([gemini.text_part('hello')], system='be brief'), {'ok': True})
-        self.assertIn('models/test-model:generateContent', seen['url'])
+        self.assertIn('models/gemini-3.8-flash:generateContent', seen['url'])
         self.assertNotIn('secret', seen['url'])
         self.assertEqual(seen['headers']['x-goog-api-key'], 'secret')
         self.assertEqual(seen['body']['generationConfig']['responseMimeType'], 'application/json')
@@ -119,12 +180,19 @@ class GeminiClient(unittest.TestCase):
         client = gemini.Gemini('k', transport=lambda u, h, b: reply)
         self.assertEqual(client.generate_json([gemini.text_part('x')]), {'a': 1})
 
-    def test_default_model_is_the_pro_alias_that_survives_retirements(self):
-        # US-36: gemini-2.5-pro is refused for new keys; Google's alias always points at a current Pro model.
+    def test_default_model_is_an_exact_stable_model_id(self):
         import gemini
         from unittest import mock
         with mock.patch.dict('os.environ', {}, clear=True):
-            self.assertEqual(gemini.Gemini('k').model, 'gemini-pro-latest')
+            self.assertEqual(gemini.Gemini('k').model, gemini.PILOT_MODEL)
+            self.assertNotIn('latest', gemini.Gemini('k').model)
+
+    def test_moving_gemini_aliases_are_rejected(self):
+        import gemini
+        from unittest import mock
+        with mock.patch.dict('os.environ', {'GEMINI_MODEL': 'gemini-flash-latest'}, clear=True):
+            with self.assertRaisesRegex(ValueError, 'exact stable model ID'):
+                gemini.Gemini('k')
 
     def test_gemini_model_setting_still_overrides_the_default(self):
         import gemini
