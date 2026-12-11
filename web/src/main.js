@@ -2,6 +2,7 @@ import './style.css'
 import { getTopics, getQuestion, submitAttempt, startVideo, getVideo } from './api.js'
 import { state, save, newObjective, resetDemo } from './store.js'
 import { track, flush } from './events.js'
+import { uuid } from './uuid.js'
 
 const app = document.getElementById('app')
 
@@ -632,7 +633,7 @@ async function questionScreen(n, ctx) {
     if (sending || !choice) return
     // A resend keeps the same attempt_id and body, so the server counts it once.
     o.pending_attempt ??= {
-      attempt_id: crypto.randomUUID(),
+      attempt_id: uuid(),
       question_id: q.question_id,
       selected_choice_id: choice,
       objective_id: ctx.id,

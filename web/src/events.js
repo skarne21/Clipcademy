@@ -3,12 +3,13 @@
 import { sendEvent } from './api.js'
 import { BUILD_ID } from './config.js'
 import { state, save } from './store.js'
+import { uuid } from './uuid.js'
 
-const sessionId = crypto.randomUUID()
+const sessionId = uuid()
 
 export function track(event_name, fields = {}) {
   const event = {
-    event_id: crypto.randomUUID(),
+    event_id: uuid(),
     participant_id: state.participant_id,
     session_id: sessionId,
     event_name,
