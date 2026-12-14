@@ -70,6 +70,14 @@ def _utc(value=None):
     return instant.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _validate_age(age):
+    if type(age) is str and re.fullmatch(r"\d{1,3}", age.strip()):
+        age = int(age.strip())
+    if type(age) is not int or age < 18 or age > 120:
+        raise ValueError("age must be 18 or older")
+    return age
+
+
 class AccountStore:
     """Small SQLite account store with file-backed email delivery for local use."""
 
@@ -221,10 +229,7 @@ class AccountStore:
 
     def sign_up(self, email, password, display_name, role, age=None):
         email = normalize_email(email)
-        if type(age) is str and re.fullmatch(r"\d{1,3}", age.strip()):
-            age = int(age.strip())
-        if type(age) is not int or age < 18 or age > 120:
-            raise ValueError("age must be 18 or older")
+        _validate_age(age)
         if not isinstance(display_name, str) or not display_name.strip() or len(display_name.strip()) > 100:
             raise ValueError("display name must contain 1 to 100 characters")
         if role not in ("teacher", "student"):
@@ -242,6 +247,22 @@ class AccountStore:
             with self.lock, self.db:
                 self.db.execute("DELETE FROM users WHERE user_id=? AND verified_at IS NULL", (user_id,))
         return {"accepted": True}
+
+    def complete_profile(self, user_id, display_name, age=None):
+        if not isinstance(display_name, str) or not display_name.strip() or len(display_name.strip()) > 100:
+            raise ValueError("display name must contain 1 to 100 characters")
+        with self.lock:
+            user = self.user_by_id(user_id)
+        if not user:
+            raise ValueError("account no longer exists")
+        age_confirmed_at = user['age_confirmed_at']
+        if not age_confirmed_at:
+            _validate_age(age)
+            age_confirmed_at = _utc()
+        with self.lock, self.db:
+            self.db.execute("UPDATE users SET display_name=?, age_confirmed_at=? WHERE user_id=? AND deleted_at IS NULL",
+                            (display_name.strip(), age_confirmed_at, user_id))
+        return self.user_by_id(user_id)
 
     def verify_email(self, token, now=None):
         if not isinstance(token, str) or not token:
@@ -340,7 +361,7 @@ class AccountStore:
             return None
         digest = hashlib.sha256(token.encode()).hexdigest()
         with self.lock:
-            return self.db.execute("SELECT s.user_id,s.csrf_hash,s.created_at,s.expires_at,u.email,u.display_name,u.role "
+            return self.db.execute("SELECT s.user_id,s.csrf_hash,s.created_at,s.expires_at,u.email,u.display_name,u.role,u.age_confirmed_at "
                                    "FROM account_sessions s JOIN users u ON u.user_id=s.user_id "
                                    "WHERE s.session_hash=? AND s.expires_at>? AND u.deleted_at IS NULL",
                                    (digest, _utc(now))).fetchone()

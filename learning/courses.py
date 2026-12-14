@@ -1772,6 +1772,9 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
         account_token = account_cookie_token(environ)
         account = account_store.session(account_token) if account_token else None
         if account and account['role'] == 'teacher':
+            if not account_profile_complete(account):
+                raise HttpError(403, 'profile', 'finish your profile before using ClipCademy',
+                                code='PROFILE_INCOMPLETE')
             if mutation:
                 csrf = environ.get('HTTP_X_CSRF_TOKEN', '')
                 digest = hashlib.sha256(csrf.encode()).hexdigest() if csrf else ''
@@ -1837,11 +1840,17 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
                 return value
         return ''
 
-    def account_session(environ, mutation=False):
+    def account_profile_complete(user):
+        return bool(user and user['email'] and user['display_name'].strip() and user['age_confirmed_at'])
+
+    def account_session(environ, mutation=False, allow_incomplete=False):
         token = account_cookie_token(environ)
         session = account_store.session(token) if token else None
         if not session:
             raise HttpError(401, 'session', 'sign in to continue', code='SESSION_REQUIRED')
+        if not allow_incomplete and not account_profile_complete(session):
+            raise HttpError(403, 'profile', 'finish your profile before using ClipCademy',
+                            code='PROFILE_INCOMPLETE')
         if mutation:
             csrf = environ.get('HTTP_X_CSRF_TOKEN', '')
             digest = hashlib.sha256(csrf.encode()).hexdigest() if csrf else ''
@@ -1882,10 +1891,12 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
 
     def account_view(user, csrf, expires_at):
         return {'csrf_token': csrf, 'expires_at': expires_at,
-                'user': {key: user[key] for key in ('user_id', 'email', 'display_name', 'role')}, 'signed_in': True}
+                'user': {**{key: user[key] for key in ('user_id', 'email', 'display_name', 'role')},
+                         'profile_complete': account_profile_complete(user),
+                         'needs_age_confirmation': not bool(user['age_confirmed_at'])}, 'signed_in': True}
 
     def account_sign_out(environ):
-        token, _ = account_session(environ, mutation=True)
+        token, _ = account_session(environ, mutation=True, allow_incomplete=True)
         account_store.revoke_session(token)
         response_headers.items.append(('Set-Cookie',
             'clipcademy_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'))
@@ -2706,10 +2717,21 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
                                 code='RESET_INVALID')
             return 200, {'password_reset': True}
         if parts == ['accounts', 'me'] and method == 'GET':
-            token, session = account_session(environ)
+            token, session = account_session(environ, allow_incomplete=True)
             return 200, account_view(session, account_store.restore_csrf(token, session), session['expires_at'])
+        if parts == ['accounts', 'profile'] and method == 'PUT':
+            token, session = account_session(environ, mutation=True, allow_incomplete=True)
+            body = read_json(environ)
+            try:
+                account_store.complete_profile(session['user_id'], body.get('display_name'), body.get('age'))
+            except ValueError as error:
+                message = str(error)
+                field = 'age' if 'age' in message.lower() else 'display_name'
+                raise HttpError(400, field, message, code='INVALID_PROFILE')
+            updated = account_store.session(token)
+            return 200, account_view(updated, account_store.restore_csrf(token, updated), updated['expires_at'])
         if parts == ['accounts', 'me'] and method == 'DELETE':
-            _, session = account_session(environ, mutation=True)
+            _, session = account_session(environ, mutation=True, allow_incomplete=True)
             deleted = account_store.delete_account(session['user_id'])
             if not deleted:
                 raise HttpError(404, 'account', 'account no longer exists')
@@ -3236,12 +3258,17 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
                              ('Access-Control-Max-Age', '600')]
             start_response('204 No Content', cors_headers)
             return [b'']
-        if path.startswith('/course-media/'):
-            if method not in ('GET', 'HEAD') or '..' in path:
-                start_response('404 Not Found', [('Content-Type', 'text/plain')])
-                return [b'not found']
-            return serve_media(environ, start_response, path)
         try:
+            account_token = account_cookie_token(environ)
+            active_account = account_store.session(account_token) if account_token else None
+            if active_account and not account_profile_complete(active_account) and not path.startswith('/accounts'):
+                raise HttpError(403, 'profile', 'finish your profile before using ClipCademy',
+                                code='PROFILE_INCOMPLETE')
+            if path.startswith('/course-media/'):
+                if method not in ('GET', 'HEAD') or '..' in path:
+                    start_response('404 Not Found', [('Content-Type', 'text/plain')])
+                    return [b'not found']
+                return serve_media(environ, start_response, path)
             status, body = route(method, path, environ)
         except HttpError as e:
             error = {'field': e.field, 'message': e.message}

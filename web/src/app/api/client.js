@@ -136,7 +136,8 @@ export function createApi(transport) {
     const u = view.user
     const plan = await get('/plans/me').then((p) => p.tier).catch(() => 'free')
     const tours = [...new Set([...(u.tours_seen ?? []), ...(local.read(toursKey(u.user_id)) ?? [])])]
-    me = { user_id: u.user_id, email: u.email, display_name: u.display_name, role: u.role, plan, is_admin: false, tours_seen: tours }
+    me = { user_id: u.user_id, email: u.email, display_name: u.display_name, role: u.role, plan, is_admin: false, tours_seen: tours,
+      profile_complete: u.profile_complete !== false, needs_age_confirmation: u.needs_age_confirmation === true }
     return { user: me }
   }
   const signedOut = () => { csrf = null; me = null; players.clear() }
@@ -227,6 +228,7 @@ export function createApi(transport) {
     forgotPassword: ({ email }) => post('/accounts/password-reset', { email }),
     resetPassword: ({ token, password }) => post('/accounts/password-reset/confirm', { token, password }),
     me: async () => account(await get('/accounts/me')),
+    async updateProfile(profile) { return account(await request('PUT', '/accounts/profile', { body: profile })) },
     signOut: async () => { await del('/accounts/session').catch(() => {}); signedOut() },
     deleteAccount: async () => { await del('/accounts/me'); signedOut() },
     // Remembered on the server when it supports it, and always in this browser.

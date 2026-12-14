@@ -32,11 +32,12 @@ export const useApi = () => useContext(AuthContext).api
 export const homeFor = (user) => (user?.role === 'teacher' ? '/teacher' : '/student')
 
 // Pages that need a signed-in user, optionally with one role.
-export function RequireUser({ role, children }) {
+export function RequireUser({ role, allowIncomplete = false, children }) {
   const { user, leaving } = useAuth()
   const location = useLocation()
   if (user === undefined) return <div className="container page"><Spinner /></div>
   if (!user) return <Navigate to={leaving ? '/' : '/signin'} replace state={leaving ? null : { from: location.pathname + location.search }} />
+  if (!allowIncomplete && user.profile_complete === false) return <Navigate to="/complete-profile" replace />
   if (role && user.role !== role) {
     return (
       <div className="page-narrow">

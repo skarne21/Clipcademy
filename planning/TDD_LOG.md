@@ -518,6 +518,16 @@ Signup now requires a numeric self-reported age of at least 18 for both account 
 
 The self-attested 18+ gate blocks accounts that report a lower age; it is not identity-based age verification and does not by itself resolve Gemini's restriction concerning the likely audience of the whole API client. See `planning/PILOT_PRIVACY_GATE.md` and GitHub issue #166.
 
+## Existing account profile completion (US-114)
+
+| Step | Red | Green | What the tests caught |
+|---|---|---|---|
+| Sign-in profile prompt | The React regression first failed because a legacy incomplete account reached the student dashboard | Focused auth regression passes after redirecting to the profile completion page | Existing accounts can be preserved while required fields are completed |
+| Profile update and age check | Backend lifecycle regression initially failed because sign-in did not report completeness and normal API access was not blocked | Account API test passes for `PROFILE_INCOMPLETE`, rejects age 17, accepts age 18, and then allows study-set access | The server enforces the same gate as the browser |
+| Full checks | — | 173 React tests pass; production build succeeds; all 345 `learning` tests pass with localhost access | Existing signup, account, student, teacher, and integration behavior remains green |
+
+The feature is implemented on `codex/fix-audited-gaps`. GitHub issue creation remains pending because the connected GitHub integration returned HTTP 403 and the local `gh` token is invalid. The issue draft and acceptance criteria are in `planning/github_issues/student_self_study_issue_drafts.md`.
+
 ## Commercial multi-school student access (US-112)
 
 The product owner confirmed ClipCademy is commercial, not research, prefers Gemini, and wants students from schools beyond UVA to register directly.

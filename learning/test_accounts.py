@@ -462,6 +462,31 @@ class AccountApiTests(unittest.TestCase):
             self.assertEqual((status, error['error']['code'], error['error']['field']),
                              (400, 'INVALID_ACCOUNT', 'age'))
 
+    def test_existing_incomplete_account_must_finish_profile_before_using_app(self):
+        email = 'legacy@example.edu'
+        self.store.sign_up(email, 'a sufficiently long password', 'Legacy User', 'student', 18)
+        self.store.verify_email(self.store.last_local_email()['token'])
+        self.store.db.execute("UPDATE users SET age_confirmed_at=NULL, display_name='' WHERE email=?", (email,))
+        status, _, challenge = self.call('POST', '/accounts/session', {'email': email,
+                                                                       'password': 'a sufficiently long password'})
+        self.assertEqual((status, challenge['verification_required']), (202, True))
+        code = self.store.last_local_email()['token']
+        status, headers, signed_in = self.call('POST', '/accounts/session/verify',
+                                               {'email': email, 'code': code})
+        self.assertEqual((status, signed_in['user']['profile_complete']), (200, False))
+        cookie = headers['Set-Cookie'].split(';', 1)[0]
+        self.assertEqual(self.call('GET', '/student/study-sets', headers={'Cookie': cookie})[2]['error']['code'],
+                         'PROFILE_INCOMPLETE')
+        status, _, invalid = self.call('PUT', '/accounts/profile',
+                                       {'display_name': 'Legacy Learner', 'age': 17},
+                                       {'Cookie': cookie, 'X-CSRF-Token': signed_in['csrf_token']})
+        self.assertEqual((status, invalid['error']['code'], invalid['error']['field']), (400, 'INVALID_PROFILE', 'age'))
+        status, _, completed = self.call('PUT', '/accounts/profile',
+                                         {'display_name': 'Legacy Learner', 'age': 18},
+                                         {'Cookie': cookie, 'X-CSRF-Token': signed_in['csrf_token']})
+        self.assertEqual((status, completed['user']['profile_complete']), (200, True))
+        self.assertEqual(self.call('GET', '/student/study-sets', headers={'Cookie': cookie})[0], 200)
+
     def test_resend_verification_emails_a_new_link_only_to_unverified_accounts(self):
         mail = Path(self.temp.name) / 'mail'
         body = {'email': 'student@virginia.edu', 'password': 'a sufficiently long password',

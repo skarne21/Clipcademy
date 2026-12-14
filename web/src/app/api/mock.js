@@ -56,7 +56,9 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
 
   // ---------- accounts ----------
   const accountView = (u) => ({ csrf_token: state.session.csrf, expires_at: state.session.expires_at,
-    user: { user_id: u.user_id, email: u.email, display_name: u.display_name, role: u.role }, signed_in: true })
+    user: { user_id: u.user_id, email: u.email, display_name: u.display_name, role: u.role,
+      profile_complete: !!u.display_name?.trim() && !!u.age_confirmed_at,
+      needs_age_confirmation: !u.age_confirmed_at }, signed_in: true })
   function startSession(user) {
     state.session = { user_id: user.user_id, csrf: id('csrf'), expires_at: new Date(Date.now() + 8 * 3600e3).toISOString() }
     return accountView(user)
@@ -76,8 +78,8 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
     mail(user.email, purpose, token)
   }
 
-  function addUser({ email, display_name, role, password = 'correct horse', verified = true, plan = 'free' }) {
-    const user = { user_id: uuid(), email: email.toLowerCase(), display_name, role, password, verified, plan, created_at: now() }
+  function addUser({ email, display_name, role, password = 'correct horse', verified = true, plan = 'free', age_confirmed_at = now() }) {
+    const user = { user_id: uuid(), email: email.toLowerCase(), display_name, role, password, verified, plan, age_confirmed_at, created_at: now() }
     state.users.push(user)
     save()
     return user
@@ -317,6 +319,18 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
     return [200, { password_reset: true }]
   })
   on('GET', '/accounts/me', () => [200, accountView(signedIn())])
+  on('PUT', '/accounts/profile', ({ body }) => {
+    const user = signedIn()
+    const displayName = text(body.display_name)
+    if (!displayName || displayName.length > 100) fail(400, 'display_name', 'Enter a name up to 100 characters.', 'INVALID_PROFILE')
+    if (!user.age_confirmed_at) {
+      if (!Number.isInteger(Number(body.age)) || Number(body.age) < 18 || Number(body.age) > 120) fail(400, 'age', 'You must be at least 18 to continue.', 'INVALID_PROFILE')
+      user.age_confirmed_at = now()
+    }
+    user.display_name = displayName
+    save()
+    return [200, accountView(user)]
+  })
   on('DELETE', '/accounts/session', () => { signedIn(); state.session = null; return [200, { signed_out: true }] })
   on('DELETE', '/accounts/me', () => {
     const u = signedIn()

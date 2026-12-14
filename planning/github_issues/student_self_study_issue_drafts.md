@@ -156,3 +156,23 @@ As a student or teacher creating an account, I must enter an age of at least 18,
 **Important provider note:** This signup gate excludes people who report an age under 18. It does not, by itself, establish that the app is not likely to be accessed by under-18s under Gemini's client-level terms.
 
 **Implementation status:** Implemented in the signup UI, account API/store, and mock API. Focused and full test suites pass: 172 React tests, 344 `learning` backend tests, and the production web build.
+
+## US-114 — Complete required profile fields on next sign-in
+
+**GitHub issue:** Pending creation; GitHub App integration currently returns 403 and local `gh` credentials are invalid.
+
+**User story**
+
+As an existing user with missing required profile fields, I want to complete them the next time I sign in, so I can keep my account and continue using ClipCademy after updating it.
+
+**Acceptance criteria**
+
+- Keep existing accounts and their data; do not silently fabricate missing profile fields.
+- On sign-in, send accounts with a missing name or missing 18+ age confirmation to a required profile-completion page.
+- Ask for age only if no prior age confirmation exists; reject ages below 18 and above 120.
+- Block normal API and private media access server-side until required fields are complete.
+- Keep sign-out and account deletion available while profile completion is pending.
+- Store only the age-confirmation timestamp, then return the user to the role dashboard.
+- Cover the legacy account lifecycle, age rejection, and backend access guard with tests.
+
+**Implementation status:** Implemented locally. The profile-completion flow passes the React regression and account API tests. See `planning/TDD_LOG.md` under US-114.

@@ -175,6 +175,27 @@ describe('sign in (US-63, US-64)', () => {
     await user.click(screen.getByRole('button', { name: 'Create class' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Sign in' })).toBeInTheDocument()
   })
+
+  it('requires an existing account with an incomplete profile to finish it before continuing', async () => {
+    const s = server()
+    const legacy = s.addUser({ email: 'legacy@example.edu', display_name: '', role: 'student', age_confirmed_at: null })
+    s.trustDevice(legacy.user_id)
+    const { user } = setup({ path: '/signin', server: s })
+    await signIn(user, 'legacy@example.edu')
+    expect(await screen.findByRole('heading', { name: 'Finish your profile' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Your name')).toHaveValue('')
+    expect(screen.getByLabelText('Age')).toHaveAttribute('min', '18')
+    await user.type(screen.getByLabelText('Your name'), 'Alex Student')
+    await user.type(screen.getByLabelText('Age'), '17')
+    await user.click(screen.getByRole('button', { name: 'Save profile' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('You must be at least 18 to continue.')
+    expect(s.state.users.find((u) => u.user_id === legacy.user_id).age_confirmed_at).toBeNull()
+    await user.clear(screen.getByLabelText('Age'))
+    await user.type(screen.getByLabelText('Age'), '18')
+    await user.click(screen.getByRole('button', { name: 'Save profile' }))
+    expect(await screen.findByRole('heading', { level: 1, name: 'Your classes' })).toBeInTheDocument()
+    expect(s.state.users.find((u) => u.user_id === legacy.user_id)).toMatchObject({ display_name: 'Alex Student' })
+  })
 })
 
 describe('password reset (US-64)', () => {

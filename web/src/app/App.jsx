@@ -12,6 +12,7 @@ import { Verify } from './pages/auth/Verify.jsx'
 import { ForgotPassword, ResetPassword } from './pages/auth/Password.jsx'
 import { Privacy } from './pages/auth/Privacy.jsx'
 import { Account } from './pages/auth/Account.jsx'
+import { CompleteProfile } from './pages/auth/CompleteProfile.jsx'
 import { TeacherDashboard } from './pages/teacher/Dashboard.jsx'
 import { TeacherClass } from './pages/teacher/ClassPage.jsx'
 import { UnitPage } from './pages/teacher/UnitPage.jsx'
@@ -47,6 +48,7 @@ export function AppRoutes() {
         <Route path="premium" element={<Premium />} />
         <Route path="tour/:which" element={<TourPage />} />
         <Route path="account" element={<RequireUser><Account /></RequireUser>} />
+        <Route path="complete-profile" element={<RequireUser allowIncomplete><CompleteProfile /></RequireUser>} />
         <Route path="admin" element={<RequireUser><Admin /></RequireUser>} />
         <Route path="teacher" element={<RequireUser role="teacher"><TeacherDashboard /></RequireUser>} />
         <Route path="teacher/classes/:classId" element={<RequireUser role="teacher"><TeacherClass /></RequireUser>} />
