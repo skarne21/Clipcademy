@@ -1,5 +1,5 @@
 // US-69: a student's classes, and joining one with a code.
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useApi } from '../../auth.jsx'
 import { Alert, Button, EmptyState, Field, Modal, Spinner, useLoad, useToast } from '../../components/ui.jsx'
@@ -45,7 +45,30 @@ export function JoinDialog({ open, onClose }) {
 export function StudentDashboard() {
   const api = useApi()
   const { data, error, loading } = useLoad(() => api.classes(), [api])
+  const sets = useLoad(() => api.studySets(), [api])
   const [joining, setJoining] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [title, setTitle] = useState('')
+  const [subject, setSubject] = useState('')
+  const [createError, setCreateError] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const closeCreate = useCallback(() => setCreating(false), [])
+  const create = async (e) => {
+    e.preventDefault()
+    setSaving(true)
+    setCreateError(null)
+    try {
+      await api.createStudySet({ title, subject: subject || null })
+      setTitle('')
+      setSubject('')
+      setCreating(false)
+      await sets.reload()
+    } catch (err) {
+      setCreateError(err.message)
+    } finally {
+      setSaving(false)
+    }
+  }
   return (
     <div className="container page">
       <div className="page-head">
@@ -55,6 +78,28 @@ export function StudentDashboard() {
         </div>
         <Button onClick={() => setJoining(true)}>Join a class</Button>
       </div>
+      <section className="stack" aria-label="My study sets" style={{ marginBottom: 32 }}>
+        <div className="page-head">
+          <div><p className="eyebrow">Private to you</p><h2>My study sets</h2></div>
+          <Button onClick={() => setCreating(true)}>Make a study set</Button>
+        </div>
+        {sets.loading && !sets.data ? <Spinner label="Loading study sets…" /> : sets.error ? <Alert>{sets.error.message}</Alert>
+          : sets.data.study_sets.length === 0 ? <EmptyState title="No study sets yet">Turn your notes into a short review and practice what you remember.</EmptyState>
+            : <ul className="grid" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
+              {sets.data.study_sets.map((set) => <li key={set.study_set_id}>
+                <Link to={`/student/study-sets/${set.study_set_id}`} className="card card-link">
+                  <h3 className="card-title">{set.title}</h3>
+                  <p className="muted" style={{ margin: '8px 0 0' }}>{[set.subject,
+                    set.status === 'archived' ? 'Archived' : set.status === 'ready' ? 'Ready to study' : set.status].filter(Boolean).join(' · ')}</p>
+                  {set.progress?.started && <p className="small" style={{ margin: '6px 0 0' }}>
+                    {set.progress.objectives_need_review > 0
+                      ? `${set.progress.objectives_need_review} topic${set.progress.objectives_need_review === 1 ? '' : 's'} need review`
+                      : `${set.progress.objectives_complete} of ${set.progress.objectives_total} topics completed`}
+                  </p>}
+                </Link>
+              </li>)}
+            </ul>}
+      </section>
       {loading && !data ? <Spinner /> : error ? <Alert>{error.message}</Alert> : data.classes.length === 0 ? (
         <EmptyState title="No classes yet" action={<Button variant="secondary" onClick={() => setJoining(true)}>Enter a class code</Button>}>
           Ask your teacher for the class code or link.
@@ -72,6 +117,18 @@ export function StudentDashboard() {
         </ul>
       )}
       {joining && <JoinDialog open onClose={() => setJoining(false)} />}
+      <Modal open={creating} title="Make a study set" onClose={closeCreate}>
+        <form className="stack" onSubmit={create} noValidate>
+          <Field label="Study set title" hint="Name the material you want to review." value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} required />
+          <Field label="Subject (optional)" value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={80} />
+          {createError && <Alert>{createError}</Alert>}
+          <p className="muted small">Your study set is private to your account. Notes and generation options come next.</p>
+          <div className="modal-foot">
+            <Button variant="secondary" onClick={closeCreate}>Cancel</Button>
+            <Button type="submit" loading={saving} disabled={!title.trim()}>Create study set</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   )
 }

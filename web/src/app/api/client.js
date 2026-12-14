@@ -104,11 +104,12 @@ export function createApi(transport) {
   const local = makeLocal()
   const players = new Map() // unit (course) id → { path, class_id, session_id, version_id }
 
-  async function request(method, path, { body, ifMatch, admin } = {}) {
+  async function request(method, path, { body, ifMatch, admin, extraHeaders } = {}) {
     const headers = {}
     if (method !== 'GET' && csrf) headers['X-CSRF-Token'] = csrf
     if (ifMatch) headers['If-Match'] = ifMatch
     if (admin) headers['X-Admin-Token'] = local.read('clipcademy-admin-token') ?? ''
+    Object.assign(headers, extraHeaders ?? {})
     let res
     try {
       res = await transport({ method, path, headers, body })
@@ -194,6 +195,13 @@ export function createApi(transport) {
       await studentClass(c.class_id)
       if (players.get(unitId)?.path) return players.get(unitId)
     }
+    const { study_sets: sets = [] } = await get('/student/study-sets')
+    for (const set of sets) {
+      if (set.status === 'ready') players.set(set.study_set_id, {
+        path: `/student/study-sets/${enc(set.study_set_id)}/course`, class_id: null,
+      })
+      if (set.study_set_id === unitId && players.get(unitId)?.path) return players.get(unitId)
+    }
     throw new ApiError(404, { code: 'NOT_FOUND', message: 'Unit not found.' })
   }
   const updateOut = (u) => u && ({ version: u.version ?? null, previous_version: u.previous_version,
@@ -245,6 +253,35 @@ export function createApi(transport) {
         return { class_id: c.class_id, name: c.name, role: 'student', teacher_name: view?.class.teacher_name ?? '', unit_count: view?.units.length ?? 0 }
       })) }
     },
+    async studySets() {
+      const response = await get('/student/study-sets')
+      for (const set of response.study_sets ?? []) if (set.status === 'ready') {
+        players.set(set.study_set_id, { path: `/student/study-sets/${enc(set.study_set_id)}/course`, class_id: null })
+      }
+      return response
+    },
+    createStudySet: (body) => post('/student/study-sets', body),
+    async studySet(id) {
+      const set = await get(`/student/study-sets/${enc(id)}`)
+      if (set.status === 'ready') players.set(id, { path: `/student/study-sets/${enc(id)}/course`, class_id: null })
+      return set
+    },
+    updateStudySet: (id, body) => patch(`/student/study-sets/${enc(id)}`, body),
+    deleteStudySet: (id) => del(`/student/study-sets/${enc(id)}`),
+    uploadStudyMaterial: (id, file, idempotencyKey) => request('PUT',
+      `/student/study-sets/${enc(id)}/materials/${enc(file.name)}`, {
+        body: file, extraHeaders: { 'X-Notes-Rights-Confirmed': 'true', 'Idempotency-Key': idempotencyKey },
+      }),
+    proposeStudyOutline: (id, body, idempotencyKey) => request('POST',
+      `/student/study-sets/${enc(id)}/outline`, { body, extraHeaders: { 'Idempotency-Key': idempotencyKey } }),
+    editStudyOutline: (id, body) => patch(`/student/study-sets/${enc(id)}/outline`, body),
+    generateStudySet: (id, body, idempotencyKey) => request('POST',
+      `/student/study-sets/${enc(id)}/generate`, { body, extraHeaders: { 'Idempotency-Key': idempotencyKey } }),
+    studyJob: (id) => get(`/student/study-jobs/${enc(id)}`),
+    retryStudyJob: (id, idempotencyKey) => request('POST', `/student/study-jobs/${enc(id)}/retry`, {
+      body: {}, extraHeaders: { 'Idempotency-Key': idempotencyKey },
+    }),
+    reportStudySet: (id, body) => post(`/student/study-sets/${enc(id)}/reports`, body),
     createClass: async ({ name }) => {
       const c = await post('/teacher/classes', { name })
       return { class: { class_id: c.class_id, name: c.name, role: 'teacher', join_code: c.join_code, unit_count: 0, student_count: 0 } }

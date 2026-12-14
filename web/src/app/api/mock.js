@@ -29,12 +29,13 @@ const now = () => new Date().toISOString().replace(/\.\d+Z$/, 'Z')
 const uuid = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`)
 
 function emptyState() {
-  return { seq: 1, users: [], session: null, trusted: [], tokens: [], codes: [], classes: [], members: [], units: [],
+  return { seq: 1, users: [], session: null, trusted: [], tokens: [], codes: [], classes: [], members: [], units: [], studySets: [],
     sessions: {}, progress: {}, updates: {}, views: {}, attempts: {}, feedback: [], waitlist: [], testimonials: [],
     pilot_results: null, paidCalls: 0 }
 }
 
-export function createMockServer({ persist = false, latency = 0, autoFinish = false, adminToken = 'admin-token', outlineSupports = 4 } = {}) {
+export function createMockServer({ persist = false, latency = 0, autoFinish = false, adminToken = 'admin-token', outlineSupports = 4,
+  studentGenerationEnabled = false } = {}) {
   let state = emptyState()
   if (persist) {
     try { state = { ...state, ...JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') } } catch { /* start fresh */ }
@@ -510,6 +511,133 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
   })
 
   // Students
+  const ownedSet = (id, u) => state.studySets.find((item) => item.study_set_id === id && item.owner_user_id === u.user_id)
+    ?? fail(404, 'study_set_id', 'no such study set')
+  on('GET', '/student/study-sets', () => {
+    const u = student()
+    return [200, { study_sets: state.studySets.filter((item) => item.owner_user_id === u.user_id).sort((a, b) => b.updated_at.localeCompare(a.updated_at)) }]
+  })
+  on('POST', '/student/study-sets', ({ body }) => {
+    const u = student()
+    const title = text(body.title).trim()
+    if (!title || title.length > 120) fail(400, 'title', 'title is required and must be at most 120 characters')
+    const item = { study_set_id: id('set'), owner_user_id: u.user_id, title, subject: text(body.subject).trim() || null,
+      exam_date: body.exam_date ?? null, visibility: 'private', status: 'draft', materials: [], outline: null,
+      created_at: now(), updated_at: now() }
+    state.studySets.push(item)
+    save()
+    return [201, item]
+  })
+  on('GET', '/student/study-sets/:id', ({ params }) => {
+    const u = student()
+    const item = ownedSet(params.id, u)
+    return [200, { ...item, generation_enabled: studentGenerationEnabled,
+      privacy_notice: studentGenerationEnabled ? 'Test mode: use synthetic notes only.' : '', quota_remaining: 1,
+      outline: item.outline ?? null, job: item.job ?? null }]
+  })
+  on('PATCH', '/student/study-sets/:id', ({ params, body }) => {
+    const u = student()
+    const item = ownedSet(params.id, u)
+    if ('title' in body) {
+      const title = text(body.title).trim()
+      if (!title || title.length > 120) fail(400, 'title', 'title is required and must be at most 120 characters')
+      item.title = title
+    }
+    if ('subject' in body) item.subject = body.subject == null ? null : text(body.subject).trim() || null
+    if ('exam_date' in body) item.exam_date = body.exam_date
+    if ('archived' in body) item.status = body.archived ? 'archived' : 'draft'
+    item.updated_at = now()
+    save()
+    return [200, item]
+  })
+  on('DELETE', '/student/study-sets/:id', ({ params }) => {
+    const u = student()
+    ownedSet(params.id, u)
+    state.studySets = state.studySets.filter((item) => item.study_set_id !== params.id)
+    save()
+    return [200, { deleted: true }]
+  })
+  on('POST', '/student/study-sets/:id/reports', ({ params, body }) => {
+    const item = ownedSet(params.id, student())
+    if (item.status !== 'ready') fail(409, 'study_set_id', 'only ready study sets can be reported', 'REPORT_NOT_AVAILABLE')
+    if (!['incorrect', 'unsafe', 'source_mismatch', 'other'].includes(body.category)) fail(400, 'category', 'choose a report category')
+    item.status = 'review_pending'
+    item.report = { report_id: id('report'), category: body.category, state: 'pending' }
+    return [201, { report_id: item.report.report_id, state: 'pending' }]
+  })
+  on('GET', '/student/study-sets/:id/materials', ({ params }) => {
+    const item = ownedSet(params.id, student())
+    return [200, { materials: clone(item.materials), generation_enabled: studentGenerationEnabled,
+      privacy_notice: studentGenerationEnabled ? 'Test mode: use synthetic notes only.' : '', quota_remaining: 1 }]
+  })
+  on('PUT', '/student/study-sets/:id/materials/:filename', ({ params, body, headers }) => {
+    const item = ownedSet(params.id, student())
+    if (!studentGenerationEnabled) fail(503, 'generation', 'student note processing is not enabled', 'STUDENT_GENERATION_DISABLED')
+    if (headers['X-Notes-Rights-Confirmed'] !== 'true') fail(400, 'notes_rights', 'confirm that you have permission', 'NOTES_RIGHTS_REQUIRED')
+    const key = headers['Idempotency-Key']
+    const prior = item.materials.find((m) => m.idempotency_key === key)
+    if (prior) return [201, prior]
+    const file = body
+    if (!file?.name || !Number.isFinite(file.size)) fail(400, 'file', 'choose a file')
+    const material = { material_id: id('material'), filename: params.filename, media_type: file.type || 'text/plain',
+      byte_size: file.size, uploaded_at: now(), idempotency_key: key }
+    item.materials.push(material)
+    return [201, material]
+  })
+  on('POST', '/student/study-sets/:id/outline', ({ params, body, headers }) => {
+    const item = ownedSet(params.id, student())
+    if (!studentGenerationEnabled) fail(503, 'generation', 'student note processing is not enabled', 'STUDENT_GENERATION_DISABLED')
+    if (!item.materials.length) fail(400, 'materials', 'upload notes first')
+    item.outline_requests ??= {}
+    if (item.outline_requests[headers['Idempotency-Key']]) return [202, item.outline_requests[headers['Idempotency-Key']]]
+    const topics = [{ topic_id: 'topic_a', title: 'Key idea one', rationale: 'From the uploaded notes.' },
+      { topic_id: 'topic_b', title: 'Key idea two', rationale: 'From the uploaded notes.' }].slice(0, Math.min(2, body.topic_cap || 4))
+    item.outline = { outline_id: id('outline'), topics, estimate: { max_clips: topics.length * 9, approx_seconds: 180, approx_usd: 0.8 } }
+    const job = { job_id: id('job'), status: 'outline_ready', stage: 'Outline ready', created_at: now(),
+      finished_at: now(), message: 'Your topics are ready to review.', report: { outline: item.outline }, preflight: {} }
+    item.job = job
+    item.outline_requests[headers['Idempotency-Key']] = job
+    return [202, job]
+  })
+  on('PATCH', '/student/study-sets/:id/outline', ({ params, body }) => {
+    const item = ownedSet(params.id, student())
+    if (!item.outline || item.outline.outline_id !== body.outline_id) fail(409, 'outline_id', 'review a current outline first', 'OUTLINE_REQUIRED')
+    item.outline.topics = body.topics
+    return [200, item.outline]
+  })
+  on('POST', '/student/study-sets/:id/generate', ({ params, body, headers }) => {
+    const item = ownedSet(params.id, student())
+    if (!studentGenerationEnabled) fail(503, 'generation', 'student generation is not enabled', 'STUDENT_GENERATION_DISABLED')
+    const prior = item.job_requests?.[headers['Idempotency-Key']]
+    if (prior) return [202, prior]
+    if (item.job?.status === 'queued' || item.job?.status === 'running') fail(409, 'job', 'generation already running', 'GENERATION_BUSY')
+    if (!item.outline || item.outline.outline_id !== body.outline_id) fail(409, 'outline_id', 'review a current outline first', 'OUTLINE_REQUIRED')
+    const job = { job_id: id('job'), status: 'queued', stage: 'Waiting to start', created_at: now(),
+      finished_at: null, message: null, report: null, preflight: {} }
+    item.job = job
+    item.job_requests ??= {}
+    item.job_requests[headers['Idempotency-Key']] = job
+    item.status = 'processing'
+    return [202, job]
+  })
+  on('GET', '/student/study-jobs/:id', ({ params }) => {
+    const u = student()
+    const item = state.studySets.find((set) => set.owner_user_id === u.user_id && set.job?.job_id === params.id)
+    return item ? [200, item.job] : fail(404, 'job_id', 'no such study job')
+  })
+  on('POST', '/student/study-jobs/:id/retry', ({ params, headers }) => {
+    const u = student()
+    const item = state.studySets.find((set) => set.owner_user_id === u.user_id && set.job?.job_id === params.id)
+    if (!item) fail(404, 'job_id', 'no such study job')
+    if (item.job.status !== 'failed') fail(409, 'job_id', 'only a failed job can be retried', 'RETRY_NOT_ALLOWED')
+    item.job_requests ??= {}
+    if (item.job_requests[headers['Idempotency-Key']]) return [202, item.job_requests[headers['Idempotency-Key']] ]
+    const job = { job_id: id('job'), status: 'queued', stage: 'Waiting to start', created_at: now(), preflight: {} }
+    item.job = job
+    item.job_requests[headers['Idempotency-Key']] = job
+    item.status = 'processing'
+    return [202, job]
+  })
   const memberUnit = (code, u) => {
     const unit = state.units.find((x) => x.join_code === code)
     if (!unit) fail(404, 'code', 'no class with that code')

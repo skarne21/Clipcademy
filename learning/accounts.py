@@ -80,6 +80,10 @@ class AccountStore:
         self.db = connection if connection is not None else sqlite3.connect(str(db_path), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.lock = lock if lock is not None else threading.RLock()
+        # Bound by the course API so teacher deletion can purge owned course data in
+        # the same database transaction as the account row.
+        self.owned_data_deleter = None
+        self.owned_data_cleanup = None
         with self.lock, self.db:
             self.db.executescript("""
                 CREATE TABLE IF NOT EXISTS users (
@@ -447,10 +451,13 @@ class AccountStore:
 
     def delete_account(self, user_id):
         deleted = _utc()
+        owned_data = []
         with self.lock, self.db:
             user = self.db.execute("SELECT email FROM users WHERE user_id=? AND deleted_at IS NULL", (user_id,)).fetchone()
             if not user:
                 return False
+            if self.owned_data_deleter:
+                owned_data = self.owned_data_deleter(user_id) or []
             attempts = self.db.execute("SELECT attempts FROM account_attempt_counts WHERE user_id=?",
                                        (user_id,)).fetchone()
             attempt_count = attempts[0] if attempts else 0
@@ -476,4 +483,6 @@ class AccountStore:
             self.db.execute("DELETE FROM account_login_failures WHERE key_hash=?",
                             (self._rate_key("email:" + user["email"]),))
             self.db.execute("DELETE FROM users WHERE user_id=?", (user_id,))
-            return True
+        if owned_data and self.owned_data_cleanup:
+            self.owned_data_cleanup(owned_data)
+        return True

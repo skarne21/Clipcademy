@@ -469,3 +469,38 @@ hold the stories; `web/src/app/test/feed.test.jsx` holds their tests.
 In the browser (mock mode) a real swipe snapped one clip, the next clip played and the previous paused, both clip
 views reached the server, clips auto-advanced to the question, and on a 1280 × 800 laptop the frame filled the
 height, centred, with arrow keys moving between clips. 167 Vitest tests pass and the production build succeeds.
+
+## Audited gaps follow-up (US-88 to US-91)
+
+User stories and acceptance criteria are recorded in [`github_issues/audited-gap-issue-drafts.md`](github_issues/audited-gap-issue-drafts.md).
+The GitHub CLI credential was invalid in this workspace, so the stories are drafted locally but have not been filed remotely.
+
+- **US-88 account deletion:** the new API regression first failed because deleting a teacher left the class, unit and source file behind. Teacher deletion now removes owned class/course database rows and course files; a second regression confirms an active generation job returns `409 ACCOUNT_DATA_BUSY` without deleting the account. Other teachers' classes remain.
+- **US-89 release coverage:** CI now runs the React Vitest suite, a React browser journey against the offline-provider server, and a high-severity dependency audit, while retaining the legacy browser checks. `ws` was upgraded in the lockfile from 8.22.1 to 8.23.1 after the audit reported GHSA-37g9-w4hg-h9qr; `npm audit fix` then reported zero vulnerabilities.
+- **US-90 setup docs:** the README and web/deployment guides now use `/app.html` and describe the account-based product; legacy pages and the biology study app are identified separately.
+- **US-91 privacy release gate:** the new pilot checklist is explicitly blocked until evidence and a named reviewer are recorded. A test first failed because the release record had no privacy gate; it now requires `privacy_gate_approved`. Tests also caught that documented `pass: reviewer, date, evidence` values never counted as passed; the release calculator now accepts recorded evidence and rejects placeholders.
+
+All 49 account and release tests pass on the fix branch, as do all 167 React tests and the production build. The local Windows browser process exited before launch, so the React browser journey still needs its CI run on Linux; it is now included in the required workflow.
+
+## Student self-study foundation (US-106)
+
+The first student-owned study-set slice is drafted in `planning/github_issues/student_self_study_issue_drafts.md`.
+GitHub CLI authentication is invalid in this workspace, so the issues are ready to file locally but were not created remotely.
+
+| Step | Red | Green | What the tests cover |
+|---|---|---|---|
+| API ownership and lifecycle | `learning/test_accounts.py` adds create/list/rename/archive/delete, cross-account `404`, teacher-role `403`, CSRF `403`, and account-deletion checks; Python is unavailable in this Windows environment, so this backend red/green run remains pending | — | Student sets use a separate private table and derive owner from the verified account session |
+| Student dashboard and detail page | `student-self-study.test.jsx` first failed because the dashboard had no study-set section | The focused React test passes after the dashboard, detail page, API adapter, and mock routes were added | Create, list, open, rename, archive, and delete |
+| Existing tour request contract | The full Vitest suite found one exact API-call expectation that omitted the new dashboard list request | Updated the expectation to include `GET /student/study-sets`; focused test passes | Existing onboarding now allows the added dashboard data request |
+
+## Student self-study workflow (US-106 to US-111)
+
+| Step | Red | Green | What the tests cover |
+|---|---|---|---|
+| Student study-set dashboard/detail | The new React test first failed because the dashboard had no study-set section | Focused React test passes for create/list/open/rename/archive/delete | Owner-scoped set management through the dashboard and detail screen |
+| Notes, outline, and generation | Follow-up UI tests initially could not render the set page because `useCallback` was missing from its React imports | The import was fixed; all 3 focused tests pass, and the full web suite passes (170 tests) | Rights confirmation, upload, bounded outline edits, generation queue, and content report flow |
+| Private practice and backend lifecycle | Backend test cases were added before implementing the API/worker flow, but this environment has no Python runtime to execute the red/green cycle | Backend run pending; Python launchers report no installed Python and Docker daemon is unavailable | Upload and job idempotency, quota, worker outline/generation, owner scoping, private playback/progress, review pause, and account deletion |
+
+Student generation remains disabled by default and requires an approved operator notice; real-student pilot readiness remains blocked by the privacy gate. Self-study user stories are filed in GitHub as issues #159–#164.
+
+Production web build passes and `git diff --check` reports no whitespace errors. Python backend tests were not executable here: the Windows Python launchers report no installed runtime, and the Docker daemon is unavailable. GitHub CLI authentication is restored for `skarne21`; the six self-study stories have been filed as issues [#159](https://github.com/skarne21/Clipcademy/issues/159), [#160](https://github.com/skarne21/Clipcademy/issues/160), [#161](https://github.com/skarne21/Clipcademy/issues/161), [#162](https://github.com/skarne21/Clipcademy/issues/162), [#163](https://github.com/skarne21/Clipcademy/issues/163), and [#164](https://github.com/skarne21/Clipcademy/issues/164).

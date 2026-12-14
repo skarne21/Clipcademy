@@ -1,32 +1,46 @@
-# Clipcademy web app (Member 3)
+# ClipCademy web apps
 
-Plain JS + Vite. Builds to static files and calls the API with relative paths, so the same build works locally and on PythonAnywhere.
+The current account-based teacher/student app is React + Vite at `/app.html`. `src/platform/` contains legacy shared-
+password course pages, `src/main.js` is the biology study app, and `index.html` serves that study app.
 
-## Run
+## Run locally
 
-```sh
-npm install
-python ../learning/app.py        # API on :8000 (separate terminal)
-npm run dev                      # app on :5173, API paths proxied to :8000
-```
-
-- Without the Python service: `VITE_DATA_MODE=samples npm run dev` answers from `learning/samples/`.
-- Against the hosted API: `API_TARGET=https://clipcademy.pythonanywhere.com npm run dev`.
-- On a phone on the same Wi-Fi: `npm run dev -- --host`, then open the Network URL it prints.
-- Phone check before the real clips exist: `VITE_DATA_MODE=samples npm run dev -- --host`. Every clip is `e2e/clip.mp4`, a 2 s 720×1280 stand-in with the overlay's safe zones in red. The Back/count row, the side buttons and the bottom bar should sit on red, and nothing should cover the middle.
-
-## Test
+Start the full API/server in one terminal from the repository root:
 
 ```sh
-npm run check   # samples mode answers like the recorded server output
-npm run e2e     # full flow in headless Chrome; setup steps at the top of e2e/run.mjs
+python learning/server.py
 ```
 
-## Freeze and deploy a study build
+Then from `web/`:
 
-1. Set `BUILD_ID` in `src/config.js` (e.g. `study-1`). Member 2 adds the same ID to `CLIPCADEMY_BUILD_IDS`.
-2. `npm run build`, then run `npm run e2e` against `npm run preview -- --host 127.0.0.1 --port 5173`.
-3. Send `dist/` to Member 2, who uploads it to `web/dist` on PythonAnywhere and reloads (Member2_SPEC.md, Hosting).
-4. Open the hosted link on a phone and run the walkthrough once.
+```sh
+npm ci
+npm run dev
+```
 
-A mid-study fix gets a new `BUILD_ID`.
+Open `http://localhost:5173/app.html`. The Vite server proxies API requests to `http://localhost:8000`. Local account
+verification messages and new-device sign-in codes are file-backed under the server data directory's `emails/` folder.
+Set `API_TARGET=https://<host>` before `npm run dev` to use another API.
+
+For a UI-only mock, start `VITE_API_MODE=mock npm run dev`; this stores fake users and passwords in browser localStorage
+and is for development only. `VITE_DATA_MODE=samples` is the separate biology-study sample mode.
+
+## Checks
+
+```sh
+npm test       # React screen and API-client tests
+npm run build  # production static assets
+```
+
+The React browser journey runs against the real app with deterministic offline providers and file-backed email:
+
+```sh
+# From the repository root, after building web/dist
+python learning/e2e_server.py
+# In another terminal, from web/
+APP=http://localhost:8766 MAIL_DIR=<printed-email-folder> node e2e/react-app.mjs
+```
+
+The end-to-end test needs Chrome. CI runs both the React test suite and this browser journey, alongside legacy smoke
+checks until the legacy routes are retired. See [the release runbook](../planning/RELEASE_RUNBOOK.md) and the
+[pilot privacy gate](../planning/PILOT_PRIVACY_GATE.md) before inviting real students.

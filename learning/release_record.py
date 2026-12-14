@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parent.parent
 OUTCOMES = {'success': 'pass', 'failure': 'fail', 'cancelled': 'skip', 'skipped': 'skip', 'pass': 'pass',
             'fail': 'fail', 'skip': 'skip'}
 HUMAN_GATES = [
+    ('privacy_gate_approved', 'Completed pilot privacy gate with named reviewer, evidence, and date'),
     ('real_device_ios_safari', 'Real iPhone, Safari: sound, captions, safe areas, failed-playback recovery'),
     ('real_device_android_chrome', 'Real Android phone, Chrome: sound, captions, safe areas, failed-playback recovery'),
     ('provider_failure_canary', 'Live provider 429 and failed render against an isolated draft (Member A, A4)'),
@@ -37,6 +38,16 @@ def commit():
         return None
 
 
+def human_gate_passed(value, *, require_evidence=False):
+    """Accept the documented `pass: reviewer, date, evidence` form, not empty placeholders."""
+    status, separator, evidence = str(value or '').partition(':')
+    evidence = evidence.strip()
+    fields = [field.strip() for field in evidence.split(',')]
+    return (separator == ':' and status.strip().casefold() == 'pass' and bool(evidence)
+            and all(fields) and '<' not in evidence and '>' not in evidence
+            and (not require_evidence or len(fields) >= 3))
+
+
 def build(gates, smoke_path=None, build_id=None, deployed_url=None, human=None):
     smoke = None
     if smoke_path and Path(smoke_path).is_file():
@@ -53,7 +64,8 @@ def build(gates, smoke_path=None, build_id=None, deployed_url=None, human=None):
                   'failed': [c['check'] for c in smoke['checks'] if not c['ok']]} if smoke else 'not run',
         'human_gates': people,
         'releasable': all(v == 'pass' for v in automated.values()) and bool(smoke and smoke['ok'])
-                      and all(v == 'pass' for v in people.values()),
+                      and all(human_gate_passed(v, require_evidence=(key == 'privacy_gate_approved'))
+                              for key, v in people.items()),
         'incidents': [],
     }
 

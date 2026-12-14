@@ -92,7 +92,9 @@ export function Player() {
     const started = objectives.some((o) => statusOf(progress[o.objective_id]))
     return (
       <div className="player">
-        <Link to={`/student/classes/${unit.class_id}`} className="small">← Back to the class</Link>
+        <Link to={unit.class_id ? `/student/classes/${unit.class_id}` : '/student'} className="small">
+          {unit.class_id ? '← Back to the class' : '← Back to your study sets'}
+        </Link>
         <h1 style={{ marginTop: 8 }}>{unit.title}</h1>
         {unit.update && <UpdateNotice update={unit.update} onDismiss={async () => {
           setUnit((u) => ({ ...u, update: null }))
@@ -169,6 +171,7 @@ function Question({ obj, p, u, go, ctx }) {
     <>
       <p className="eyebrow">{required >= 0 ? `${obj.label} · question ${required + 1} of ${obj.questions.length}` : `${obj.label} · new question`}</p>
       <h1>{q.prompt}</h1>
+      {q.source_refs?.length > 0 && <p className="muted small">Source references: {q.source_refs.join(', ')}</p>}
       <div className="stack" role="group" aria-label="Choices" style={{ gap: 10 }}>
         {q.choices.map((c) => (
           <button key={c.choice_id} type="button" className="answer-choice" aria-pressed={String(draft.picked === c.choice_id)}

@@ -8,12 +8,12 @@ After two follow-ups the topic ends in **Needs review**, with the key points to 
 
 The repo holds two apps that share one server, one video renderer and the same grading rules:
 
-| | **Course platform** (Beta) | **Biology study app** (MVP / Alpha) |
+| | **Course platform** (current React app) | **Biology study app** (legacy study surface) |
 | --- | --- | --- |
 | Content | Generated from any teacher's notes by Gemini | 35 hand-written clips on DNA replication, repair, transcription and translation |
-| Who gets in | Students with a 6-character class code; teachers with the teacher password | Study participants with a participant code (`P01`…) |
+| Who gets in | UVA teachers and students create accounts; students join with a class code or share link | Study participants use the participant-code flow |
 | Review | Generated clips and questions stay private until a named teacher reviews and publishes them | Every item must pass the content audit (`Context/content-audit.csv`) |
-| Pages | `/` (home), `/teach.html`, `/class.html` | `/index.html` |
+| Pages | `/app.html` (current account-based app); `/`, `/teach.html` and `/class.html` are legacy pages | `/index.html` |
 
 The biology lessons are also available as a class with the code **`BIO101`** (DNA replication and DNA repair), using
 the same clips and answer key as the study app.
@@ -23,12 +23,12 @@ the same clips and answer key as the study app.
 You need Docker Desktop, a [Gemini API key](https://aistudio.google.com/apikey) and an
 [ElevenLabs API key](https://elevenlabs.io) (Profile → API keys, with *Text to Speech* and *Voices: read*).
 
-1. Put three settings in `video/.env`. The file is git-ignored and never copied into the image; quotes are fine.
+1. Put the provider keys in `video/.env`. The file is git-ignored and never copied into the image; quotes are fine.
 
    ```sh
    GEMINI_API_KEY="..."
    ELEVENLABS_API_KEY="..."
-   CLIPCADEMY_TEACHER_TOKEN="..."   # the teacher password; make up a long random string
+   CLIPCADEMY_TEACHER_TOKEN="..."   # optional; only enables legacy shared-password pages
    ```
 
 2. Build and start the container. Courses, uploads and videos live on the `clipcademy-data` volume, so they survive
@@ -41,7 +41,9 @@ You need Docker Desktop, a [Gemini API key](https://aistudio.google.com/apikey) 
 
    If port 8000 is taken, map another one, for example `-p 8080:8000`, and use that port below.
 
-3. Open **http://localhost:8000/**. Sign in as a teacher with the password, or type a class code to join a class.
+3. Open **http://localhost:8000/app.html**. Create a UVA teacher account, confirm it, and sign in. In local mode,
+   verification links and sign-in codes are written under `data/emails/` without Docker, or `/data/emails/` in the
+   container (`docker exec clipcademy ls /data/emails`). Production needs an email provider; see [DEPLOY.md](DEPLOY.md).
 
 To update after pulling new code, rebuild the image, then replace the container: `docker rm -f clipcademy` and run
 step 2 again. Check the teacher page first, because restarting stops a generation job that is still running.
@@ -83,9 +85,9 @@ student session.
 **Grading.** Students' answers are graded on the server by `learning/grading.py`, the same rules the study app uses.
 Each wrong choice maps to a misconception; the first miss plays that misconception's v1 clip and a retry question, a
 second miss plays the v2 clip and a second retry, and two follow-up cycles per topic end in Needs review. Progress is
-saved in the student's browser per published class version, while the server owns the grading state: the page re-reads
-it on load, so a refresh, a lost local copy or a second tab resumes where grading is. Publishing a new version starts
-fresh progress and gives an old tab a clear reload message.
+saved against the signed-in student's account on the server and pinned to a published class version. A refresh or a
+second device resumes from server state. Publishing a new version migrates compatible answers and gives an old tab a
+clear reload message.
 
 ## Repository map
 
@@ -94,7 +96,7 @@ fresh progress and gives an old tab a clear reload message.
 | [`learning/`](learning/) | The Python server. `server.py` serves everything from one port; `app.py` and `grading.py` are the biology study API and grading rules; `courses.py` is the course platform API (classes, attempts, the `BIO101` class); `course_worker.py` runs generation jobs in the background. `data/` and `packets/` hold the biology questions, answer key and lesson packets. |
 | [`video/`](video/) | The renderer: `render.py`, `tts.py` (ElevenLabs), `beats.py`, `sfx.py` and the Remotion project in `remotion/`. `scripts/` and `media/` are the 35 biology clips. See [video/README.md](video/README.md). |
 | [`video/course/`](video/course/) | The course pipeline: `generate.py` (topics and clip scripts), `questions.py` (questions and retries), `templates.py` (the five scene types and the clip checks), `render_course.py`. See [video/course/README.md](video/course/README.md). |
-| [`web/`](web/) | Plain JavaScript pages built with Vite. `src/main.js` is the study app; `src/platform/` holds `home.js`, `teach.js` and `class.js`. Browser tests are in `web/e2e/`. See [web/README.md](web/README.md). |
+| [`web/`](web/) | Vite apps. `src/app/` is the current React account app; `src/main.js` is the biology study app; `src/platform/` holds legacy pages. Browser tests are in `web/e2e/`. See [web/README.md](web/README.md). |
 | [`planning/`](planning/) | User stories and acceptance criteria ([USER_STORIES.md](planning/USER_STORIES.md), generated from `user_stories.py`, one GitHub issue per story) and the [TDD log](planning/TDD_LOG.md). |
 | [`Context/`](Context/) | Specs and the study record: [Team_Spec.md](Context/Team_Spec.md), per-member specs and devlogs, the validation plan, hypothesis tests, the content audit. |
 | [`validation/`](validation/) | Alpha study data and the script that summarises it. |
@@ -110,8 +112,9 @@ cd video/remotion && npm ci && cd ../..
 CLIPCADEMY_TEACHER_TOKEN=... python learning/server.py      # http://localhost:8000
 ```
 
-Without Docker, the two API keys can stay in `video/.env`, but the teacher password must be set in the environment
-as shown. For live front-end changes, run `npm run dev` in `web/` (port 5173); it proxies API calls to port 8000.
+Without Docker, the provider keys can stay in `video/.env`. `CLIPCADEMY_TEACHER_TOKEN` only enables the legacy
+shared-password pages; the React app uses verified UVA accounts. For live front-end changes, run `npm run dev` in
+`web/` (port 5173); it proxies API calls to port 8000.
 
 ## Tests
 
@@ -120,6 +123,7 @@ The 25-case deterministic course-platform benchmark, including full input/output
 ```sh
 pip install pytest
 python -m pytest learning video        # Python: learning service, course platform, renderer, course pipeline
+cd web && npm test                    # React screen and API-client tests
 ```
 
 Browser tests use your installed Chrome. Start `npm run dev` in `web/`, then run, from `web/`:
@@ -132,6 +136,7 @@ node e2e/home.mjs                      # home page: class code and teacher sign-
 ```
 
 The showcase check runs against a real server instead of mocks; see **Showcase demo** in [DEPLOY.md](DEPLOY.md).
+CI also runs the React screen tests and its account/class/unit browser journey against the offline-provider server.
 
 Notes:
 - `video/course/test_course_layout.py` renders real frames, so it needs `npm ci` in `video/remotion`.
@@ -150,9 +155,12 @@ Features are built test-first: the failing test is committed before the code tha
   questions, and source quotes, then enters a reviewer name and publishes, or rejects the draft with a reason. A review
   of a draft that has since been replaced is refused. Previously published content remains live while a replacement
   is reviewed and after a rejection.
-- **One shared teacher password**, no individual teacher accounts. **Students are anonymous**; course progress is
-  saved in their browser and held by the server for grading.
+- **Current app:** UVA teacher and student accounts with server-held progress. The legacy `/teach.html` and
+  `/class.html` pages still use a shared teacher token and class-code/browser-session flow; they are not the current
+  onboarding path.
 - **Five scene types** (steps, compare, flow, term, myth/fact). Subjects that need real diagrams would need new ones.
 - **Notes must be PDF (up to 100 pages), .txt or .md**, at most two files of up to 18 MB each and 24 MB combined per draft. Quotes from text files are
   checked word for word; quotes from PDFs require the teacher's manual check before Publish.
 - **One machine.** The worker runs inside the web container, one job at a time.
+- **Pilot privacy gate:** do not invite real students until [planning/PILOT_PRIVACY_GATE.md](planning/PILOT_PRIVACY_GATE.md)
+  has been completed with evidence and approved by a named reviewer.

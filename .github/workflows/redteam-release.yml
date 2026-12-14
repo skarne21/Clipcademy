@@ -21,6 +21,9 @@ jobs:
           python -m pip install pillow
           cd web && npm ci
           cd ../video/remotion && npm ci && npx remotion browser ensure
+      - name: Audit web dependencies
+        id: web_audit
+        run: cd web && npm audit --audit-level=high
       - name: Python course, grading, and video tests
         id: python
         run: |
@@ -34,6 +37,18 @@ jobs:
       - name: Build web pages
         id: build
         run: cd web && npm run build
+      - name: React screen and API-client tests
+        id: react_tests
+        run: cd web && npm test
+      - name: React browser journey against offline-provider server
+        id: react_browser
+        env:
+          CLIPCADEMY_E2E_DATA: ${{ runner.temp }}/react-e2e-data
+          PORT: '8766'
+        run: |
+          python learning/e2e_server.py > /tmp/clipcademy-react-e2e.log 2>&1 &
+          for i in $(seq 1 30); do curl --fail --silent http://127.0.0.1:8766/app.html >/dev/null && break; sleep 1; done
+          cd web && APP=http://127.0.0.1:8766 MAIL_DIR="$CLIPCADEMY_E2E_DATA/emails" node e2e/react-app.mjs
       - name: Browser smoke tests
         id: browser
         run: |
@@ -65,8 +80,10 @@ jobs:
           if [ -f benchmark/results.json ]; then cp benchmark/results.json release-evidence/; fi
           python learning/release_record.py --out release-evidence/record --build-id "ci-${GITHUB_RUN_ID}" \
             --smoke release-evidence/smoke.json \
-            --gate python=${{ steps.python.outcome }} --gate benchmark=${{ steps.benchmark.outcome }} \
-            --gate build=${{ steps.build.outcome }} --gate browser=${{ steps.browser.outcome }} \
+            --gate python=${{ steps.python.outcome }} --gate web_audit=${{ steps.web_audit.outcome }} \
+            --gate benchmark=${{ steps.benchmark.outcome }} \
+            --gate build=${{ steps.build.outcome }} --gate react_tests=${{ steps.react_tests.outcome }} \
+            --gate react_browser=${{ steps.react_browser.outcome }} --gate browser=${{ steps.browser.outcome }} \
             --gate showcase=${{ steps.showcase.outcome }}
       - uses: actions/upload-artifact@v4
         if: always()

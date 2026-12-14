@@ -19,6 +19,7 @@ import { StudentDashboard } from './pages/student/Dashboard.jsx'
 import { StudentClass } from './pages/student/ClassPage.jsx'
 import { JoinPage } from './pages/student/JoinPage.jsx'
 import { Player } from './pages/student/Player.jsx'
+import { StudySetPage } from './pages/student/StudySetPage.jsx'
 import { Feedback } from './pages/Feedback.jsx'
 import { Premium } from './pages/Premium.jsx'
 import { Admin } from './pages/Admin.jsx'
@@ -51,6 +52,7 @@ export function AppRoutes() {
         <Route path="teacher/classes/:classId" element={<RequireUser role="teacher"><TeacherClass /></RequireUser>} />
         <Route path="teacher/units/:unitId" element={<RequireUser role="teacher"><UnitPage /></RequireUser>} />
         <Route path="student" element={<RequireUser role="student"><StudentDashboard /></RequireUser>} />
+        <Route path="student/study-sets/:setId" element={<RequireUser role="student"><StudySetPage /></RequireUser>} />
         <Route path="student/classes/:classId" element={<RequireUser role="student"><StudentClass /></RequireUser>} />
         <Route path="student/units/:unitId" element={<RequireUser role="student"><Player /></RequireUser>} />
         <Route path="join/:code" element={<JoinPage />} />

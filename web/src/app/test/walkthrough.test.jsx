@@ -133,7 +133,7 @@ describe('student tour', () => {
     expect(screen.getByRole('heading', { name: 'Reviews come back when they’re due' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Finish' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Your classes' })).toBeInTheDocument()
-    expect(calls.slice(before)).toEqual(['POST /accounts/me/tours', 'GET /classes'])
+    expect(calls.slice(before)).toEqual(['POST /accounts/me/tours', 'GET /classes', 'GET /student/study-sets'])
     expect(seen(student)).toEqual(['student'])
   })
 

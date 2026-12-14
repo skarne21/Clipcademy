@@ -1,6 +1,7 @@
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import io
 import json
 from unittest import mock
@@ -174,7 +175,7 @@ class AccountApiTests(unittest.TestCase):
                                             allow_legacy_bearer=True)
 
     def call(self, method, path, body=None, headers=None):
-        data = json.dumps(body or {}).encode()
+        data = body if isinstance(body, bytes) else json.dumps(body or {}).encode()
         env = {'REQUEST_METHOD': method, 'PATH_INFO': path, 'CONTENT_LENGTH': str(len(data)),
                'CONTENT_TYPE': 'application/json', 'wsgi.input': io.BytesIO(data)}
         env.update({'HTTP_' + k.upper().replace('-', '_'): v for k, v in (headers or {}).items()})
@@ -199,6 +200,200 @@ class AccountApiTests(unittest.TestCase):
         session_cookie = next(value.split(';', 1)[0] for value in headers['cookies']
                               if value.startswith('clipcademy_session='))
         return {'Cookie': session_cookie, 'X-CSRF-Token': signed_in['csrf_token']}
+
+    def test_student_can_create_list_rename_archive_and_delete_private_study_sets(self):
+        student = self.signed_in('selfstudy@virginia.edu', 'student')
+        status, _, created = self.call('POST', '/student/study-sets',
+                                       {'title': '  Cell biology  ', 'subject': 'Biology',
+                                        'exam_date': '2027-02-01'}, student)
+        self.assertEqual(status, 201)
+        self.assertEqual((created['title'], created['subject'], created['exam_date'], created['visibility']),
+                         ('Cell biology', 'Biology', '2027-02-01', 'private'))
+        study_set_id = created['study_set_id']
+        self.assertEqual(self.call('GET', '/student/study-sets', headers=student)[2]['study_sets'][0]['study_set_id'],
+                         study_set_id)
+        status, _, updated = self.call('PATCH', f'/student/study-sets/{study_set_id}',
+                                       {'title': 'Cell review', 'archived': True}, student)
+        self.assertEqual((status, updated['title'], updated['status']), (200, 'Cell review', 'archived'))
+        status, _, body = self.call('DELETE', f'/student/study-sets/{study_set_id}', headers=student)
+        self.assertEqual((status, body), (200, {'deleted': True}))
+        self.assertEqual(self.call('GET', '/student/study-sets', headers=student)[2]['study_sets'], [])
+
+    def test_student_study_sets_are_owner_scoped_and_require_student_role_and_csrf(self):
+        alice = self.signed_in('alice@virginia.edu', 'student')
+        bob = self.signed_in('bob@virginia.edu', 'student')
+        teacher = self.signed_in('teacher@virginia.edu', 'teacher')
+        status, _, created = self.call('POST', '/student/study-sets', {'title': 'Private notes'}, alice)
+        self.assertEqual(status, 201)
+        path = f"/student/study-sets/{created['study_set_id']}"
+        self.assertEqual(self.call('GET', path, headers=bob)[0], 404)
+        self.assertEqual(self.call('PATCH', path, {'title': 'stolen'}, bob)[0], 404)
+        self.assertEqual(self.call('DELETE', path, headers=bob)[0], 404)
+        self.assertEqual(self.call('POST', '/student/study-sets', {'title': 'No csrf'},
+                                    {'Cookie': alice['Cookie']})[0], 403)
+        self.assertEqual(self.call('POST', '/student/study-sets', {'title': 'Teacher set'}, teacher)[0], 403)
+
+    def test_account_deletion_removes_student_study_sets(self):
+        student = self.signed_in('delete-set@virginia.edu', 'student')
+        status, _, created = self.call('POST', '/student/study-sets', {'title': 'Temporary notes'}, student)
+        self.assertEqual(status, 201)
+        study_set_id = created['study_set_id']
+        user_id = self.store.user_by_email('delete-set@virginia.edu')['user_id']
+        self.assertTrue(self.store.delete_account(user_id))
+        self.assertIsNone(self.course_store.student_study_set(study_set_id, user_id))
+
+    def test_student_note_upload_is_flagged_private_and_requires_rights_attestation(self):
+        student = self.signed_in('notes@virginia.edu', 'student')
+        other = self.signed_in('other-notes@virginia.edu', 'student')
+        _, _, created = self.call('POST', '/student/study-sets', {'title': 'Lecture review'}, student)
+        base = f"/student/study-sets/{created['study_set_id']}"
+        notes = b'Helicase opens the DNA double helix. Primase creates an RNA primer.'
+
+        status, _, disabled = self.call('PUT', f'{base}/materials/lecture.txt', notes,
+                                        {**student, 'X-Notes-Rights-Confirmed': 'true'})
+        self.assertEqual((status, disabled['error']['code']), (503, 'STUDENT_GENERATION_DISABLED'))
+
+        with patch.dict('os.environ', {'CLIPCADEMY_STUDENT_GENERATION_ENABLED': 'true',
+                                       'CLIPCADEMY_STUDENT_DATA_NOTICE': 'Synthetic data test notice.'}):
+            upload_headers = {**student, 'Idempotency-Key': 'notes-upload-0001'}
+            status, _, denied = self.call('PUT', f'{base}/materials/lecture.txt', notes, upload_headers)
+            self.assertEqual((status, denied['error']['code']), (400, 'NOTES_RIGHTS_REQUIRED'))
+            status, _, uploaded = self.call('PUT', f'{base}/materials/lecture.txt', notes,
+                                            {**upload_headers, 'X-Notes-Rights-Confirmed': 'true'})
+            self.assertEqual((status, uploaded['size']), (201, len(notes)))
+            _, _, repeated = self.call('PUT', f'{base}/materials/lecture.txt', notes,
+                                       {**upload_headers, 'X-Notes-Rights-Confirmed': 'true'})
+            self.assertEqual(repeated['name'], uploaded['name'])
+            status, _, conflict = self.call('PUT', f'{base}/materials/lecture.txt', notes + b' changed',
+                                             {**upload_headers, 'X-Notes-Rights-Confirmed': 'true'})
+            self.assertEqual((status, conflict['error']['code']), (409, 'IDEMPOTENCY_CONFLICT'))
+            status, _, materials = self.call('GET', f'{base}/materials', headers=student)
+            self.assertEqual(status, 200)
+            self.assertEqual(materials['materials'][0]['filename'], 'lecture.txt')
+            self.assertEqual(self.call('GET', f"/student/study-sets/{created['study_set_id']}/materials",
+                                       headers=other)[0], 404)
+
+    def test_student_outline_selection_and_generation_are_idempotent_and_quota_bound(self):
+        class Pipeline:
+            def propose_outline(self, course, materials, topic_cap, splitting_instructions):
+                return {'objectives': [
+                    {'objective_id': 'replication', 'label': 'DNA replication', 'rationale': 'The notes describe DNA copying.'},
+                    {'objective_id': 'repair', 'label': 'DNA repair', 'rationale': 'The notes describe repair pathways.'}],
+                    'reason': ''}
+
+            def estimate_outline(self, materials, topic_count):
+                return {'max_clips': topic_count * 9, 'approx_seconds': topic_count * 90, 'approx_usd': topic_count * 0.4}
+
+        import course_worker
+        worker = course_worker.Worker(self.course_store, Path(self.temp.name), pipeline=Pipeline(), autostart=False)
+        self.app = __import__('courses').make_courses_app(self.course_store, Path(self.temp.name), 'legacy-secret',
+                                                          worker=worker, account_store=self.store,
+                                                          admin_token='student-report-admin')
+        student = self.signed_in('outline@virginia.edu', 'student')
+        other = self.signed_in('outline-other@virginia.edu', 'student')
+        _, _, created = self.call('POST', '/student/study-sets', {'title': 'Replication and repair'}, student)
+        base = f"/student/study-sets/{created['study_set_id']}"
+        notes = b'DNA polymerase copies the leading strand continuously. Mismatch repair corrects base pairing errors.'
+        with patch.dict('os.environ', {'CLIPCADEMY_STUDENT_GENERATION_ENABLED': 'true',
+                                       'CLIPCADEMY_STUDENT_DATA_NOTICE': 'Synthetic data test notice.'}):
+            self.call('PUT', f'{base}/materials/notes.txt', notes,
+                      {**student, 'X-Notes-Rights-Confirmed': 'true', 'Idempotency-Key': 'outline-upload-0001'})
+            status, _, outline_job = self.call('POST', f'{base}/outline', {'topic_cap': 2},
+                                               {**student, 'Idempotency-Key': 'outline-request-0001'})
+            self.assertEqual((status, outline_job['status']), (202, 'queued'))
+            repeated_outline = self.call('POST', f'{base}/outline', {'topic_cap': 2},
+                                         {**student, 'Idempotency-Key': 'outline-request-0001'})[2]
+            self.assertEqual(repeated_outline['job_id'], outline_job['job_id'])
+            self.assertTrue(worker.run_next())
+            status, _, outline_job = self.call('GET', f"/student/study-jobs/{outline_job['job_id']}", headers=student)
+            self.assertEqual((status, outline_job['status']), (200, 'outline_ready'))
+            outline = outline_job['report']['outline']
+            self.assertEqual([item['topic_id'] for item in outline['topics']], ['replication', 'repair'])
+            status, _, edited = self.call('PATCH', f'{base}/outline',
+                                          {'outline_id': outline['outline_id'], 'topics': [
+                                              {'topic_id': 'replication', 'title': 'Copying DNA'}]}, student)
+            self.assertEqual((status, [item['title'] for item in edited['topics']]), (200, ['Copying DNA']))
+            key = 'generation-request-0001'
+            status, _, queued = self.call('POST', f'{base}/generate', {'outline_id': outline['outline_id']},
+                                          {**student, 'Idempotency-Key': key})
+            self.assertEqual((status, queued['status']), (202, 'queued'))
+            status, _, repeated = self.call('POST', f'{base}/generate', {'outline_id': outline['outline_id']},
+                                            {**student, 'Idempotency-Key': key})
+            self.assertEqual((status, repeated['job_id']), (202, queued['job_id']))
+            self.assertEqual(self.course_store.q('SELECT COUNT(*) AS n FROM jobs')[0]['n'], 2)
+            self.assertEqual(self.call('GET', base, headers=student)[2]['quota_remaining'], 0)
+            self.assertEqual(self.call('GET', f"/student/study-jobs/{queued['job_id']}", headers=other)[0], 404)
+            self.assertEqual(self.call('GET', f"/student/study-jobs/{queued['job_id']}", headers=student)[0], 200)
+            self.assertEqual(self.call('POST', f'{base}/generate', {'outline_id': outline['outline_id']},
+                                       {**student, 'Idempotency-Key': 'generation-request-0002'})[0], 409)
+
+    def test_generated_student_set_is_playable_only_by_its_owner(self):
+        import course_worker
+        import test_courses
+        import fixtures
+
+        class Pipeline(test_courses.FakePipeline):
+            def propose_outline(self, course, materials, topic_cap, splitting_instructions):
+                return {**fixtures.BREAKDOWN, 'course_id': course['course_id'], 'reason': ''}
+
+            def estimate_outline(self, materials, topic_count):
+                return {'max_clips': topic_count * 9, 'approx_seconds': 90, 'approx_usd': 0.4}
+
+        worker = course_worker.Worker(self.course_store, Path(self.temp.name), pipeline=Pipeline(), autostart=False)
+        self.app = __import__('courses').make_courses_app(self.course_store, Path(self.temp.name), 'legacy-secret',
+                                                          worker=worker, account_store=self.store)
+        student = self.signed_in('play-set@virginia.edu', 'student')
+        other = self.signed_in('not-owner@virginia.edu', 'student')
+        _, _, created = self.call('POST', '/student/study-sets', {'title': 'Supply and demand'}, student)
+        base = f"/student/study-sets/{created['study_set_id']}"
+        notice = {'CLIPCADEMY_STUDENT_GENERATION_ENABLED': 'true',
+                  'CLIPCADEMY_STUDENT_DATA_NOTICE': 'Synthetic test materials only.'}
+        with patch.dict('os.environ', notice):
+            notes = b'When demand rises and supply stays the same, price rises. When supply rises, price falls.'
+            self.call('PUT', f'{base}/materials/lecture.txt', notes,
+                      {**student, 'X-Notes-Rights-Confirmed': 'true', 'Idempotency-Key': 'play-upload-0001'})
+            _, _, outline_job = self.call('POST', f'{base}/outline', {'topic_cap': 1},
+                                          {**student, 'Idempotency-Key': 'play-outline-0001'})
+            self.assertTrue(worker.run_next())
+            outline_job = self.call('GET', f"/student/study-jobs/{outline_job['job_id']}", headers=student)[2]
+            outline = outline_job['report']['outline']
+            _, _, generated = self.call('POST', f'{base}/generate', {'outline_id': outline['outline_id']},
+                                        {**student, 'Idempotency-Key': 'play-generation-0001'})
+            self.assertTrue(worker.run_next())
+
+        set_view = self.call('GET', base, headers=student)[2]
+        self.assertEqual(set_view['status'], 'ready')
+        course_path = f"{base}/course"
+        status, _, course = self.call('GET', course_path, headers=student)
+        self.assertEqual(status, 200)
+        self.assertNotIn('join_code', course)
+        self.assertEqual(self.call('GET', course_path, headers=other)[0], 404)
+        status, _, session = self.call('POST', f'{course_path}/sessions', {}, student)
+        self.assertEqual(status, 200)
+        status, _, progress = self.call('POST', f'{course_path}/progress', {}, student)
+        self.assertEqual(status, 200)
+        objective = course['objectives'][0]
+        question = objective['questions'][0]
+        status, _, attempt = self.call('POST', f'{course_path}/attempts', {
+            'attempt_id': '10c79d76-65b5-46d8-b20a-f619cbb180d1', 'session_id': session['session_id'],
+            'objective_id': objective['objective_id'], 'question_id': question['question_id'],
+            'selected_choice_id': 'A', 'confidence': 'sure', 'version': progress['version'],
+            'version_id': progress['version_id'], 'expected_revision': 0}, student)
+        self.assertEqual((status, attempt['correct']), (200, True))
+        clip_path = objective['clips'][0]['video_url']
+        self.assertEqual(self.call('GET', clip_path, headers=student)[0], 200)
+        self.assertEqual(self.call('GET', clip_path, headers=other)[0], 404)
+        status, _, report = self.call('POST', f'{base}/reports',
+                                      {'category': 'source_mismatch', 'description': 'The source page differs.'}, student)
+        self.assertEqual((status, report['state']), (201, 'pending'))
+        self.assertEqual(self.call('GET', clip_path, headers=student)[0], 404)
+        admin = {'X-Admin-Token': 'student-report-admin'}
+        reports = self.call('GET', '/admin/student-content-reports', headers=admin)[2]['reports']
+        self.assertEqual(reports[0]['report_id'], report['report_id'])
+        status, _, resolved = self.call('PATCH', f"/admin/student-content-reports/{report['report_id']}",
+                                        {'action': 'dismiss'}, admin)
+        self.assertEqual((status, resolved['state']), (200, 'dismissed'))
+        self.assertEqual(self.call('GET', f'{base}/course', headers=student)[0], 200)
 
     def test_signup_and_email_verification_are_available_as_api_routes(self):
         body = {'email': 'student@virginia.edu', 'password': 'a sufficiently long password',
@@ -518,6 +713,54 @@ class AccountApiTests(unittest.TestCase):
         self.assertEqual(self.call('DELETE', '/accounts/me', headers=student)[0], 200)
         self.assertIsNone(self.course_store.account_course_session(unit['course_id'], uid))
         self.assertEqual(self.course_store.q('SELECT * FROM class_memberships WHERE user_id=?', (uid,)), [])
+
+    def test_delete_teacher_removes_owned_classes_units_and_source_files_only(self):
+        import courses
+        self.app = courses.make_courses_app(self.course_store, self.temp.name, 'legacy-secret', account_store=self.store)
+        owner = self.signed_in('owner@virginia.edu', 'teacher')
+        other = self.signed_in('other@virginia.edu', 'teacher')
+        _, _, owned_class = self.call('POST', '/teacher/classes', {'name': 'Private class'}, owner)
+        _, _, owned_unit = self.call('POST', f"/teacher/classes/{owned_class['class_id']}/units",
+                                     {'title': 'Private unit'}, owner)
+        _, _, other_class = self.call('POST', '/teacher/classes', {'name': 'Keep this class'}, other)
+        _, _, other_unit = self.call('POST', f"/teacher/classes/{other_class['class_id']}/units",
+                                     {'title': 'Keep this unit'}, other)
+        owned_files = self.course_store.data_dir / 'courses' / owned_unit['course_id']
+        owned_files.mkdir(parents=True)
+        (owned_files / 'uploads').mkdir()
+        (owned_files / 'uploads' / 'source.txt').write_text('private notes', encoding='utf-8')
+        self.course_store.add_material(owned_unit['course_id'], 'source.txt', 12)
+
+        status, _, result = self.call('DELETE', '/accounts/me', headers=owner)
+
+        self.assertEqual((status, result), (200, {'deleted': True}))
+        self.assertIsNone(self.course_store.class_record(owned_class['class_id']))
+        self.assertIsNone(self.course_store.course(owned_unit['course_id']))
+        self.assertEqual(self.course_store.q('SELECT * FROM class_memberships WHERE class_id=?',
+                                             (owned_class['class_id'],)), [])
+        self.assertFalse(owned_files.exists())
+        self.assertIsNotNone(self.course_store.class_record(other_class['class_id']))
+        self.assertIsNotNone(self.course_store.course(other_unit['course_id']))
+
+    def test_delete_teacher_is_refused_while_generation_is_active(self):
+        import courses
+        self.app = courses.make_courses_app(self.course_store, self.temp.name, 'legacy-secret')
+        self.store = accounts.AccountStore(Path(self.temp.name) / 'courses.db', Path(self.temp.name) / 'emails',
+                                           connection=self.course_store.db, lock=self.course_store.lock)
+        owner = self.signed_in('busy-owner@virginia.edu', 'teacher')
+        _, _, cls = self.call('POST', '/teacher/classes', {'name': 'Generating class'}, owner)
+        _, _, unit = self.call('POST', f"/teacher/classes/{cls['class_id']}/units",
+                               {'title': 'Generating unit'}, owner)
+        self.course_store.x("INSERT INTO jobs(job_id,course_id,status,created_at) VALUES ('active-job',?,'running',?)",
+                            (unit['course_id'], '2026-12-06T00:00:00Z'))
+
+        status, _, result = self.call('DELETE', '/accounts/me', headers=owner)
+
+        self.assertEqual(status, 409)
+        self.assertEqual(result['error']['code'], 'ACCOUNT_DATA_BUSY')
+        self.assertIsNotNone(self.store.user_by_email('busy-owner@virginia.edu'))
+        self.assertIsNotNone(self.course_store.class_record(cls['class_id']))
+        self.assertIsNotNone(self.course_store.course(unit['course_id']))
 
     def test_approved_update_carries_completed_questions_by_stable_id(self):
         import uuid

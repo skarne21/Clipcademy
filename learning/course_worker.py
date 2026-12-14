@@ -292,6 +292,9 @@ class Worker:
 
     def run(self, job):
         jid, cid = job['job_id'], job['course_id']
+        job_metadata = json.loads(job.get('metadata_json') or '{}')
+        if job_metadata.get('task') == 'student_outline':
+            return self.run_student_outline(job, job_metadata)
         deadline = time.monotonic() + min(1800, int(json.loads(job.get('metadata_json') or '{}').get(
             'deadline_seconds', 1800)))
         def check_deadline():
@@ -336,6 +339,22 @@ class Worker:
             check_deadline()
             if not questions:
                 incomplete_reasons.append('no usable questions were generated')
+            study_set_id = self.store.student_study_set_by_course(cid, course.get('owner_id')) \
+                if course.get('owner_id') else None
+            if study_set_id:
+                seen_prompts = set()
+                for question in questions:
+                    prompt_key = ' '.join(str(question.get('prompt') or '').casefold().split())
+                    choices = question.get('choices') or []
+                    choice_ids = {choice.get('choice_id') for choice in choices if isinstance(choice, dict)}
+                    refs = question.get('source_refs')
+                    if not prompt_key or prompt_key in seen_prompts:
+                        incomplete_reasons.append('question bank contains an empty or duplicate prompt')
+                    seen_prompts.add(prompt_key)
+                    if question.get('correct_choice_id') not in choice_ids:
+                        incomplete_reasons.append('question bank contains a missing answer')
+                    if not isinstance(refs, list) or not refs:
+                        incomplete_reasons.append('question source references are missing')
             if qs.get('skipped'):
                 incomplete_reasons.append('one or more question pools failed validation')
             metadata = json.loads(job.get('metadata_json') or '{}')
@@ -383,6 +402,8 @@ class Worker:
             if hasattr(self.pipeline, 'usage_metrics'):
                 summary['provider_usage'] = self.pipeline.usage_metrics()
             if errors or made == 0:
+                if self.store.student_study_set_by_course(cid, course.get('owner_id')):
+                    self.store.set_student_study_status(cid, 'failed')
                 if job.get('version_id'):
                     self.store.transition_version(job['version_id'], 'failed')
                 self.store.update_job(jid, status='failed', stage='Draft validation failed', report=summary,
@@ -420,8 +441,17 @@ class Worker:
                         raise IncompleteDraft('clip source references are missing')
                 self.store.set_draft(cid, questions, rendered, version=version, version_id=job.get('version_id'),
                                      metadata=json.loads(job.get('metadata_json') or '{}'))
-                self.store.update_job(jid, status='done', stage='Ready for review', report=summary, finished_at=now(),
-                                      message=f'{made} clips and {summary["questions"]} questions are ready to review.')
+                if study_set_id:
+                    draft = self.store.draft(cid)
+                    self.store.publish_draft(cid, 'Automated source and question checks',
+                                             {'clips': True, 'questions': True, 'sources': True},
+                                             draft['manifest_hash'], corrections='Automated generation checks passed.')
+                    self.store.set_student_study_status(cid, 'ready')
+                    self.store.update_job(jid, status='done', stage='Ready to study', report=summary,
+                                          finished_at=now(), message=f'{made} clips and {summary["questions"]} questions are ready to study.')
+                else:
+                    self.store.update_job(jid, status='done', stage='Ready for review', report=summary, finished_at=now(),
+                                          message=f'{made} clips and {summary["questions"]} questions are ready to review.')
         except Exception as err:
             LOG.error('generation_failed job=%s course=%s error_type=%s', jid, cid, type(err).__name__)
             if job.get('version_id'):
@@ -434,3 +464,62 @@ class Worker:
                 else 'GENERATION_FAILED')
             self.store.update_job(jid, status='failed', stage='Stopped', message=_message(err), finished_at=now(),
                                   error_code=code)
+            if self.store.student_study_set_by_course(cid, self.store.course(cid).get('owner_id')):
+                self.store.set_student_study_status(cid, 'failed')
+
+    def run_student_outline(self, job, metadata):
+        jid, cid = job['job_id'], job['course_id']
+        self.store.update_job(jid, status='running', stage='Extracting topics')
+        try:
+            if hasattr(self.pipeline, 'start_job'):
+                self.pipeline.start_job(jid, job.get('metadata_json'))
+            course = self.store.course(cid)
+            if not course or not self.store.student_study_set_by_course(cid, course.get('owner_id')):
+                raise RuntimeError('study set no longer exists')
+            uploads = sorted((self.root / cid / 'uploads').glob('*'))
+            source_hashes = {path.name: _sha256_file(path) for path in uploads}
+            if not uploads or source_hashes != metadata.get('sources'):
+                raise RuntimeError('uploaded source changed after outline request')
+            if not hasattr(self.pipeline, 'propose_outline'):
+                raise RuntimeError('outline provider is unavailable')
+            breakdown = self.pipeline.propose_outline(course, uploads, int(metadata['topic_cap']),
+                                                      metadata.get('splitting_instructions', ''))
+            objectives = breakdown.get('objectives')
+            cap = int(metadata['topic_cap'])
+            if not isinstance(objectives, list) or not 1 <= len(objectives) <= cap:
+                raise ValueError('outline topic count is invalid')
+            topics = []
+            for objective in objectives:
+                if not isinstance(objective, dict):
+                    raise ValueError('outline topic is malformed')
+                for field in ('background', 'visual_style', 'character'):
+                    objective.pop(field, None)
+                label = objective.get('label')
+                rationale = objective.get('rationale')
+                if not isinstance(label, str) or not 1 <= len(label.strip()) <= 120 or \
+                        not isinstance(rationale, str) or not 1 <= len(rationale.strip()) <= 300 or '\n' in rationale:
+                    raise ValueError('outline topic text is invalid')
+                topics.append({'topic_id': objective.get('objective_id'), 'title': label.strip(),
+                               'rationale': rationale.strip(), 'source_refs': objective.get('source_refs', [])})
+            if self.pipeline and hasattr(self.pipeline, 'estimate_outline'):
+                estimate = self.pipeline.estimate_outline(uploads, len(topics))
+            else:
+                estimate = {'max_clips': len(topics) * 9, 'approx_seconds': len(topics) * 90,
+                            'approx_usd': round(len(topics) * 0.40, 2)}
+            outline_id = uuid.uuid4().hex
+            payload = {'topic_cap': cap, 'splitting_instructions': metadata.get('splitting_instructions', ''),
+                       'sources': source_hashes, 'breakdown': breakdown,
+                       'estimate': estimate, 'reason': str(breakdown.get('reason') or '')[:500]}
+            self.store.x('INSERT INTO generation_outlines VALUES (?,?,?) ON CONFLICT(course_id) DO UPDATE SET '
+                         'outline_id=excluded.outline_id,payload=excluded.payload',
+                         (cid, outline_id, json.dumps(payload, ensure_ascii=False)))
+            report = {'outline': {'outline_id': outline_id, 'topics': topics,
+                                  'reason': str(breakdown.get('reason') or '')[:500], 'estimate': estimate}}
+            self.store.set_student_study_status(cid, 'outline_ready')
+            self.store.update_job(jid, status='done', stage='Outline ready', report=report, finished_at=now(),
+                                  message='Your topics are ready to review.')
+        except Exception as err:
+            LOG.warning('student_outline_failed job=%s error_type=%s', jid, type(err).__name__)
+            self.store.set_student_study_status(cid, 'failed')
+            self.store.update_job(jid, status='failed', stage='Outline failed', message='We could not prepare a safe outline. Check the notes and try again.',
+                                  finished_at=now(), error_code='OUTLINE_FAILED')

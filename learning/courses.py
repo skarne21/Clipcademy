@@ -134,6 +134,37 @@ class CourseStore:
                     join_code TEXT UNIQUE NOT NULL, created_at TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS classes (class_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL,
                     name TEXT NOT NULL, join_code TEXT UNIQUE NOT NULL, created_at TEXT NOT NULL);
+                CREATE TABLE IF NOT EXISTS student_study_sets (
+                    study_set_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, title TEXT NOT NULL,
+                    subject TEXT, exam_date TEXT, visibility TEXT NOT NULL DEFAULT 'private',
+                    status TEXT NOT NULL DEFAULT 'draft', course_id TEXT UNIQUE,
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS student_study_materials (
+                    material_id TEXT PRIMARY KEY, study_set_id TEXT NOT NULL,
+                    stored_name TEXT NOT NULL, filename TEXT NOT NULL, media_type TEXT NOT NULL,
+                    byte_size INTEGER NOT NULL, content_hash TEXT NOT NULL, uploaded_at TEXT NOT NULL,
+                    UNIQUE(study_set_id, stored_name)
+                );
+                CREATE TABLE IF NOT EXISTS student_generation_requests (
+                    study_set_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, job_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL, PRIMARY KEY(study_set_id,idempotency_key)
+                );
+                CREATE TABLE IF NOT EXISTS student_upload_requests (
+                    study_set_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, material_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL, PRIMARY KEY(study_set_id,idempotency_key)
+                );
+                CREATE TABLE IF NOT EXISTS student_outline_requests (
+                    study_set_id TEXT NOT NULL, idempotency_key TEXT NOT NULL, job_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL, PRIMARY KEY(study_set_id,idempotency_key)
+                );
+                CREATE TABLE IF NOT EXISTS student_content_reports (
+                    report_id TEXT PRIMARY KEY, study_set_id TEXT NOT NULL, owner_user_id TEXT NOT NULL,
+                    category TEXT NOT NULL, content_id TEXT, description TEXT, state TEXT NOT NULL DEFAULT 'pending',
+                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS student_study_sets_owner
+                    ON student_study_sets(owner_user_id, updated_at DESC);
                 CREATE TABLE IF NOT EXISTS generation_outlines (
                     course_id TEXT PRIMARY KEY, outline_id TEXT NOT NULL, payload TEXT NOT NULL
                 );
@@ -216,6 +247,11 @@ class CourseStore:
                                         ('archived_at', 'TEXT')):
                 if column not in course_columns:
                     self.db.execute(f'ALTER TABLE courses ADD COLUMN {column} {declaration}')
+            study_set_columns = {row['name'] for row in self.db.execute('PRAGMA table_info(student_study_sets)')}
+            if 'course_id' not in study_set_columns:
+                self.db.execute('ALTER TABLE student_study_sets ADD COLUMN course_id TEXT')
+            self.db.execute('CREATE UNIQUE INDEX IF NOT EXISTS student_study_sets_course '
+                            'ON student_study_sets(course_id) WHERE course_id IS NOT NULL')
             for table in ('clips', 'questions'):
                 columns = {row['name'] for row in self.db.execute(f'PRAGMA table_info({table})')}
                 if 'version' not in columns:
@@ -332,6 +368,198 @@ class CourseStore:
                        'FROM class_memberships m JOIN classes c USING(class_id) WHERE m.user_id=? '
                        'ORDER BY m.joined_at,c.class_id', (user_id,))
 
+    # Student-owned sets have their own records and authorization boundary. They are
+    # deliberately not teacher courses, which carry class codes and publication state.
+    def create_student_study_set(self, owner_user_id, title, subject=None, exam_date=None):
+        study_set_id = str(uuid.uuid4())
+        course_id = f'student_{secrets.token_hex(12)}'
+        join_code = ''.join(secrets.choice(CODE_ALPHABET) for _ in range(6))
+        stamp = now()
+        with self.lock, self.db:
+            self.db.execute('INSERT INTO courses (course_id,title,join_code,created_at,owner_id,class_id) '
+                            'VALUES (?,?,?,?,?,NULL)', (course_id, title, join_code, stamp, owner_user_id))
+            self.db.execute('INSERT INTO student_study_sets '
+                            '(study_set_id,owner_user_id,title,subject,exam_date,visibility,status,course_id,created_at,updated_at) '
+                            'VALUES (?,?,?,?,?,\'private\',\'draft\',?,?,?)',
+                            (study_set_id, owner_user_id, title, subject, exam_date, course_id, stamp, stamp))
+        return self.student_study_set(study_set_id, owner_user_id)
+
+    def student_study_set(self, study_set_id, owner_user_id):
+        rows = self.q('SELECT study_set_id,title,subject,exam_date,visibility,status,created_at,updated_at '
+                      'FROM student_study_sets WHERE study_set_id=? AND owner_user_id=?',
+                      (study_set_id, owner_user_id))
+        return rows[0] if rows else None
+
+    def student_study_course(self, study_set_id, owner_user_id):
+        rows = self.q('SELECT c.* FROM student_study_sets s JOIN courses c ON c.course_id=s.course_id '
+                      'WHERE s.study_set_id=? AND s.owner_user_id=?', (study_set_id, owner_user_id))
+        return rows[0] if rows else None
+
+    def student_study_materials(self, study_set_id, owner_user_id):
+        return self.q('SELECT m.material_id,m.filename,m.media_type,m.byte_size,m.uploaded_at '
+                      'FROM student_study_materials m JOIN student_study_sets s USING(study_set_id) '
+                      'WHERE m.study_set_id=? AND s.owner_user_id=? ORDER BY m.uploaded_at,m.material_id',
+                      (study_set_id, owner_user_id))
+
+    def student_study_outline(self, study_set_id, owner_user_id):
+        rows = self.q('SELECT g.outline_id,g.payload FROM student_study_sets s JOIN generation_outlines g '
+                      'ON g.course_id=s.course_id WHERE s.study_set_id=? AND s.owner_user_id=?',
+                      (study_set_id, owner_user_id))
+        if not rows:
+            return None
+        payload = json.loads(rows[0]['payload'])
+        return {'outline_id': rows[0]['outline_id'],
+                'topics': [{'topic_id': item['objective_id'], 'title': item['label'],
+                            'rationale': item.get('rationale', ''), 'source_refs': item.get('source_refs', [])}
+                           for item in payload['breakdown'].get('objectives', [])],
+                'reason': payload.get('reason', ''), 'estimate': payload.get('estimate')}
+
+    def add_student_study_material(self, study_set_id, stored_name, filename, media_type, byte_size, content_hash):
+        material_id = str(uuid.uuid4())
+        with self.lock, self.db:
+            self.db.execute('INSERT INTO student_study_materials '
+                            '(material_id,study_set_id,stored_name,filename,media_type,byte_size,content_hash,uploaded_at) '
+                            'VALUES (?,?,?,?,?,?,?,?)',
+                            (material_id, study_set_id, stored_name, filename, media_type,
+                             byte_size, content_hash, now()))
+        return material_id
+
+    def student_materials_for_course(self, course_id):
+        return self.q('SELECT m.* FROM student_study_materials m JOIN student_study_sets s USING(study_set_id) '
+                      'WHERE s.course_id=? ORDER BY m.uploaded_at,m.material_id', (course_id,))
+
+    def remember_student_generation(self, study_set_id, idempotency_key, job_id):
+        self.x('INSERT INTO student_generation_requests VALUES (?,?,?,?)',
+               (study_set_id, idempotency_key, job_id, now()))
+
+    def create_student_outline_job(self, course_id, metadata):
+        job_id, created = secrets.token_hex(8), now()
+        self.x('INSERT INTO jobs (job_id,course_id,status,stage,created_at,metadata_json) '
+               'VALUES (?,?,\'queued\',?,?,?)',
+               (job_id, course_id, 'Extracting an outline', created, json.dumps(metadata, ensure_ascii=False)))
+        return self.job(job_id)
+
+    def remember_student_outline(self, study_set_id, idempotency_key, job_id):
+        self.x('INSERT INTO student_outline_requests VALUES (?,?,?,?)',
+               (study_set_id, idempotency_key, job_id, now()))
+
+    def student_outline_request(self, study_set_id, idempotency_key):
+        rows = self.q('SELECT job_id FROM student_outline_requests WHERE study_set_id=? AND idempotency_key=?',
+                      (study_set_id, idempotency_key))
+        return rows[0]['job_id'] if rows else None
+
+    def student_generation_request(self, study_set_id, idempotency_key):
+        rows = self.q('SELECT job_id FROM student_generation_requests WHERE study_set_id=? AND idempotency_key=?',
+                      (study_set_id, idempotency_key))
+        return rows[0]['job_id'] if rows else None
+
+    def set_student_study_status(self, course_id, status):
+        self.x('UPDATE student_study_sets SET status=?,updated_at=? WHERE course_id=?', (status, now(), course_id))
+
+    def report_student_content(self, study_set_id, owner_user_id, category, content_id, description):
+        report_id, stamp = str(uuid.uuid4()), now()
+        with self.lock, self.db:
+            self.db.execute('INSERT INTO student_content_reports '
+                            '(report_id,study_set_id,owner_user_id,category,content_id,description,state,created_at,updated_at) '
+                            'VALUES (?,?,?,?,?,?,\'pending\',?,?)',
+                            (report_id, study_set_id, owner_user_id, category, content_id, description, stamp, stamp))
+            self.db.execute("UPDATE student_study_sets SET status='review_pending',updated_at=? "
+                            'WHERE study_set_id=? AND owner_user_id=?', (stamp, study_set_id, owner_user_id))
+        return report_id
+
+    def student_content_reports(self, state='pending'):
+        return self.q('SELECT report_id,study_set_id,owner_user_id,category,content_id,description,state,created_at '
+                      'FROM student_content_reports WHERE state=? ORDER BY created_at,report_id', (state,))
+
+    def resolve_student_content_report(self, report_id, action):
+        rows = self.q('SELECT study_set_id,owner_user_id FROM student_content_reports WHERE report_id=?', (report_id,))
+        if not rows:
+            return None
+        item = rows[0]
+        if action == 'remove':
+            self.x("UPDATE student_content_reports SET state='removed',updated_at=? WHERE report_id=?",
+                   (now(), report_id))
+            self.delete_student_study_set(item['study_set_id'], item['owner_user_id'])
+            return 'removed'
+        if action == 'dismiss':
+            self.x("UPDATE student_content_reports SET state='dismissed',updated_at=? WHERE report_id=?",
+                   (now(), report_id))
+            pending = self.q("SELECT 1 FROM student_content_reports WHERE study_set_id=? AND state='pending' LIMIT 1",
+                             (item['study_set_id'],))
+            if not pending:
+                self.x("UPDATE student_study_sets SET status='ready',updated_at=? WHERE study_set_id=? "
+                       "AND owner_user_id=? AND status='review_pending'",
+                       (now(), item['study_set_id'], item['owner_user_id']))
+            return 'dismissed'
+        raise ValueError('action must be remove or dismiss')
+
+    def student_upload_request(self, study_set_id, idempotency_key):
+        rows = self.q('SELECT m.material_id,m.stored_name AS name,m.filename,m.media_type,m.byte_size,m.content_hash,m.uploaded_at '
+                      'FROM student_upload_requests u JOIN student_study_materials m USING(material_id) '
+                      'WHERE u.study_set_id=? AND u.idempotency_key=?', (study_set_id, idempotency_key))
+        return rows[0] if rows else None
+
+    def remember_student_upload(self, study_set_id, idempotency_key, material_id):
+        self.x('INSERT INTO student_upload_requests VALUES (?,?,?,?)',
+               (study_set_id, idempotency_key, material_id, now()))
+
+    def student_study_set_by_course(self, course_id, owner_user_id):
+        rows = self.q('SELECT study_set_id FROM student_study_sets WHERE course_id=? AND owner_user_id=?',
+                      (course_id, owner_user_id))
+        return rows[0]['study_set_id'] if rows else None
+
+    def student_study_sets(self, owner_user_id):
+        return self.q('SELECT study_set_id,title,subject,exam_date,visibility,status,created_at,updated_at '
+                      'FROM student_study_sets WHERE owner_user_id=? ORDER BY updated_at DESC,study_set_id',
+                      (owner_user_id,))
+
+    def update_student_study_set(self, study_set_id, owner_user_id, fields):
+        if not fields:
+            return self.student_study_set(study_set_id, owner_user_id)
+        assignments = ','.join(f'{key}=?' for key in fields)
+        with self.lock, self.db:
+            if 'title' in fields:
+                self.db.execute('UPDATE courses SET title=? WHERE course_id IN '
+                                '(SELECT course_id FROM student_study_sets WHERE study_set_id=? AND owner_user_id=?)',
+                                (fields['title'], study_set_id, owner_user_id))
+            cursor = self.db.execute(f'UPDATE student_study_sets SET {assignments},updated_at=? '
+                                     'WHERE study_set_id=? AND owner_user_id=?',
+                                     (*fields.values(), now(), study_set_id, owner_user_id))
+            if not cursor.rowcount:
+                return None
+        return self.student_study_set(study_set_id, owner_user_id)
+
+    def delete_student_study_set(self, study_set_id, owner_user_id):
+        with self.lock:
+            item = self.student_study_course(study_set_id, owner_user_id)
+            if not item:
+                return False
+            active = self.db.execute("SELECT 1 FROM jobs WHERE course_id=? AND status IN ('queued','running') LIMIT 1",
+                                     (item['course_id'],)).fetchone()
+            if active:
+                raise HttpError(409, 'study_set_id', 'wait for generation to finish before deleting this study set',
+                                code='STUDY_SET_BUSY')
+            with self.db:
+                self.db.execute('DELETE FROM student_upload_requests WHERE study_set_id=?', (study_set_id,))
+                self.db.execute('DELETE FROM student_outline_requests WHERE study_set_id=?', (study_set_id,))
+                self.db.execute('DELETE FROM student_study_materials WHERE study_set_id=?', (study_set_id,))
+                self.db.execute('DELETE FROM student_generation_requests WHERE study_set_id=?', (study_set_id,))
+                self.db.execute('DELETE FROM student_content_reports WHERE study_set_id=?', (study_set_id,))
+                self.db.execute('DELETE FROM course_clip_views WHERE session_id IN '
+                                '(SELECT session_id FROM course_sessions WHERE course_id=?)', (item['course_id'],))
+                self.db.execute('DELETE FROM student_study_sets WHERE study_set_id=? AND owner_user_id=?',
+                                (study_set_id, owner_user_id))
+                tables = [row['name'] for row in self.db.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall()]
+                for table in tables:
+                    columns = {row['name'] for row in self.db.execute(f'PRAGMA table_info("{table}")').fetchall()}
+                    if 'course_id' in columns and table != 'courses':
+                        self.db.execute(f'DELETE FROM "{table}" WHERE course_id=?', (item['course_id'],))
+                self.db.execute('DELETE FROM courses WHERE course_id=?', (item['course_id'],))
+            course_id = item['course_id']
+        self.cleanup_owned_course_files([course_id])
+        return True
+
     def rotate_class_code(self, class_id, owner_id):
         with self.lock:
             if not self.q('SELECT 1 FROM classes WHERE class_id=? AND owner_id=?', (class_id, owner_id)):
@@ -401,17 +629,19 @@ class CourseStore:
         session = self.account_course_session(course_id, user_id)
         if not session:
             return {'started': False, 'answers': 0, 'objectives_complete': 0, 'objectives_need_review': 0,
+                    'objectives_total': len({clip['objective_id'] for clip in self.clips(course_id)}),
                     'clips_viewed': 0, 'clips_total': len(self.clips(course_id))}
         sid, version = session['session_id'], session['version']
         states = self.session_progress(course_id, version, sid)
         statuses = [progress['remediation_state'].get('objective_status') for progress in states.values()]
         count = len(self.current_account_answers(course_id, session))
         clips = {(clip['objective_id'], clip['variant_id']) for clip in self.clips(course_id, version)}
+        objective_total = len({objective_id for objective_id, _ in clips})
         viewed = {(row['objective_id'], row['variant_id']) for row in
                   self.q('SELECT objective_id,variant_id FROM course_clip_views WHERE session_id=?', (sid,))}
         return {'started': True, 'answers': count, 'objectives_complete': statuses.count('complete'),
                 'objectives_need_review': statuses.count('needs_review'),
-                'clips_viewed': len(clips & viewed), 'clips_total': len(clips)}
+                'objectives_total': objective_total, 'clips_viewed': len(clips & viewed), 'clips_total': len(clips)}
 
     def rename_unit(self, class_id, owner_id, course_id, title):
         with self.lock, self.db:
@@ -440,6 +670,91 @@ class CourseStore:
                                      'AND EXISTS (SELECT 1 FROM classes WHERE class_id=? AND owner_id=?) '
                                      'AND archived_at IS NULL', (now(), class_id, course_id, class_id, owner_id))
             return bool(cursor.rowcount)
+
+    def delete_owned_data(self, owner_id, *, commit=False):
+        """Delete owned database rows, joining the account transaction when connections are shared."""
+        if commit:
+            with self.lock, self.db:
+                return self._delete_owned_data_rows(owner_id)
+        with self.lock:
+            return self._delete_owned_data_rows(owner_id)
+
+    def _delete_owned_data_rows(self, owner_id):
+        self.db.execute('DELETE FROM student_content_reports WHERE owner_user_id=?', (owner_id,))
+        self.db.execute('DELETE FROM student_outline_requests WHERE study_set_id IN '
+                        '(SELECT study_set_id FROM student_study_sets WHERE owner_user_id=?)', (owner_id,))
+        self.db.execute('DELETE FROM student_upload_requests WHERE study_set_id IN '
+                        '(SELECT study_set_id FROM student_study_sets WHERE owner_user_id=?)', (owner_id,))
+        self.db.execute('DELETE FROM student_generation_requests WHERE study_set_id IN '
+                        '(SELECT study_set_id FROM student_study_sets WHERE owner_user_id=?)', (owner_id,))
+        self.db.execute('DELETE FROM student_study_materials WHERE study_set_id IN '
+                        '(SELECT study_set_id FROM student_study_sets WHERE owner_user_id=?)', (owner_id,))
+        self.db.execute('DELETE FROM student_study_sets WHERE owner_user_id=?', (owner_id,))
+        class_ids = [row['class_id'] for row in self.db.execute(
+            'SELECT class_id FROM classes WHERE owner_id=?', (owner_id,)).fetchall()]
+        if class_ids:
+            class_placeholders = ','.join('?' for _ in class_ids)
+            course_rows = self.db.execute(
+                f'SELECT course_id FROM courses WHERE owner_id=? OR class_id IN ({class_placeholders})',
+                (owner_id, *class_ids)).fetchall()
+        else:
+            course_rows = self.db.execute('SELECT course_id FROM courses WHERE owner_id=?', (owner_id,)).fetchall()
+        course_ids = [row['course_id'] for row in course_rows]
+        if not course_ids and not class_ids:
+            return []
+
+        placeholders = ','.join('?' for _ in course_ids)
+        if course_ids:
+            active = self.db.execute(
+                f"SELECT 1 FROM jobs WHERE course_id IN ({placeholders}) "
+                "AND status IN ('queued','running') LIMIT 1", course_ids).fetchone()
+            if active:
+                raise HttpError(409, 'account', 'wait for course generation to finish before deleting this account',
+                                code='ACCOUNT_DATA_BUSY')
+
+        if class_ids:
+            class_placeholders = ','.join('?' for _ in class_ids)
+            self.db.execute(f'DELETE FROM class_memberships WHERE class_id IN ({class_placeholders})', class_ids)
+
+        if course_ids:
+            # Remove session-linked views first, then every table carrying a course_id.
+            self.db.execute(f'DELETE FROM course_clip_views WHERE session_id IN '
+                            f'(SELECT session_id FROM course_sessions WHERE course_id IN ({placeholders}))',
+                            course_ids)
+            tables = [row['name'] for row in self.db.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").fetchall()]
+            for table in tables:
+                columns = {row['name'] for row in self.db.execute(f'PRAGMA table_info("{table}")').fetchall()}
+                if 'course_id' in columns and table != 'courses':
+                    self.db.execute(f'DELETE FROM "{table}" WHERE course_id IN ({placeholders})', course_ids)
+            self.db.execute(f'DELETE FROM courses WHERE course_id IN ({placeholders})', course_ids)
+
+        if class_ids:
+            class_placeholders = ','.join('?' for _ in class_ids)
+            self.db.execute(f'DELETE FROM classes WHERE class_id IN ({class_placeholders})', class_ids)
+        return course_ids
+
+    def cleanup_owned_course_files(self, course_ids):
+        root = (self.data_dir / 'courses').resolve()
+        for course_id in course_ids:
+            if not isinstance(course_id, str) or not COURSE_ID.fullmatch(course_id):
+                continue
+            candidate = root / course_id
+            if candidate.is_symlink():
+                LOG.error('account_delete_path_rejected course=%s', course_id)
+                continue
+            target = candidate.resolve()
+            if target.parent != root:
+                LOG.error('account_delete_path_rejected course=%s', course_id)
+                continue
+            try:
+                if target.is_dir():
+                    shutil.rmtree(target)
+                elif target.exists():
+                    target.unlink()
+            except OSError as error:
+                LOG.error('account_delete_media_cleanup_failed course=%s type=%s',
+                          course_id, type(error).__name__)
 
     def add_feedback(self, rating, text, email=None, user_id=None):
         with self.lock, self.db:
@@ -1191,7 +1506,7 @@ class CourseStore:
         return False
 
 
-def clip_view(row, teacher=True, preview_key=None):
+def clip_view(row, teacher=True, preview_key=None, include_sources=False):
     script, record = json.loads(row['script']), json.loads(row['record'])
     scene = script['scenes'][0]
     version_id = row.get('version_id') or record.get('version_id') or record.get('media_dir')
@@ -1204,16 +1519,20 @@ def clip_view(row, teacher=True, preview_key=None):
     if teacher:
         out.update(template=scene['template'], kind=script.get('kind'), teaching_goal=script.get('teaching_goal'),
                    source_refs=script.get('source_refs', []))
+    elif include_sources:
+        out['source_refs'] = script.get('source_refs', [])
     return out
 
 
-def question_view(row, teacher=True):
+def question_view(row, teacher=True, include_sources=False):
     data = json.loads(row['data'])
     out = {'question_id': row['question_id'], 'objective_id': row['objective_id'], 'prompt': data['prompt'],
            'choices': data['choices']}
     if teacher:
         out.update(correct_choice_id=data['correct_choice_id'], feedback=data['feedback'],
                    source_refs=data.get('source_refs', []), objective_label=row['objective_label'] or '')
+    elif include_sources:
+        out['source_refs'] = data.get('source_refs', [])
     return out
 
 
@@ -1370,9 +1689,33 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
     failed_auth, auth_lock = {}, threading.Lock()
     account_store = account_store or accounts.AccountStore(
         data_dir / 'courses.db', data_dir / 'emails', connection=store.db, lock=store.lock)
+    account_store.owned_data_deleter = lambda user_id: store.delete_owned_data(
+        user_id, commit=account_store.db is not store.db)
+    account_store.owned_data_cleanup = store.cleanup_owned_course_files
     admin_token = admin_token if admin_token is not None else os.environ.get('CLIPCADEMY_ADMIN_TOKEN')
     allowed_origins = set(allowed_origins or [])
     response_headers = threading.local()
+
+    def student_generation_notice():
+        return os.environ.get('CLIPCADEMY_STUDENT_DATA_NOTICE', '').strip()[:1500]
+
+    def student_generation_enabled():
+        return (os.environ.get('CLIPCADEMY_STUDENT_GENERATION_ENABLED', '').strip().lower() in ('1', 'true', 'yes')
+                and bool(student_generation_notice()))
+
+    def student_daily_job_limit():
+        try:
+            return max(1, min(5, int(os.environ.get('CLIPCADEMY_STUDENT_DAILY_JOBS', '1'))))
+        except ValueError:
+            return 1
+
+    def student_daily_quota(user_id):
+        today = datetime.now(timezone.utc).strftime('%Y-%m-%dT00:00:00Z')
+        rows = store.q('SELECT COUNT(*) AS count FROM student_generation_requests r '
+                       'JOIN student_study_sets s USING(study_set_id) WHERE s.owner_user_id=? AND r.created_at>=?',
+                       (user_id, today))
+        count = rows[0]['count']
+        return max(0, student_daily_job_limit() - count)
 
     def same_origin(environ, origin):
         host = environ.get('HTTP_HOST')
@@ -1546,20 +1889,32 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
             'clipcademy_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'))
         return 200, {'signed_out': True}
 
-    def course_or_404(course_id, environ=None):
+    def course_or_404(course_id, environ=None, owner_role='teacher'):
         course = store.course(course_id) if COURSE_ID.match(course_id or '') else None
         if not course:
             raise HttpError(404, 'course_id', 'no such course')
         if environ:
             account_token = account_cookie_token(environ)
             user = account_store.session(account_token) if account_token else None
-            if course.get('owner_id') != (user['user_id'] if user and user['role'] == 'teacher' else None):
+            if course.get('owner_id') != (user['user_id'] if user and user['role'] == owner_role else None):
                 raise HttpError(404, 'course_id', 'no such course')
         return course
 
-    def upload(environ, course_id, raw_name):
-        course = course_or_404(course_id, environ)
-        store.record_edge_event(edge_client_key(environ), 'teacher_upload', 10, 900, 'UPLOAD_RATE_LIMIT')
+    def upload(environ, course_id, raw_name, owner_role='teacher', study_set_id=None):
+        course = course_or_404(course_id, environ, owner_role=owner_role)
+        student_upload = owner_role == 'student'
+        idempotency_key = environ.get('HTTP_IDEMPOTENCY_KEY', '')
+        if student_upload and not student_generation_enabled():
+            raise HttpError(503, 'generation', 'student note processing is not enabled',
+                            code='STUDENT_GENERATION_DISABLED')
+        if student_upload and environ.get('HTTP_X_NOTES_RIGHTS_CONFIRMED') != 'true':
+            raise HttpError(400, 'notes_rights', 'confirm that you own these notes or have permission to process them',
+                            code='NOTES_RIGHTS_REQUIRED')
+        if student_upload and not re.fullmatch(r'[A-Za-z0-9._:-]{8,100}', idempotency_key):
+            raise HttpError(400, 'idempotency_key', 'include a valid Idempotency-Key header',
+                            code='IDEMPOTENCY_KEY_REQUIRED')
+        store.record_edge_event(edge_client_key(environ), 'student_upload' if student_upload else 'teacher_upload',
+                                10, 900, 'UPLOAD_RATE_LIMIT')
         decoded_name = unquote(raw_name)
         if '/' in decoded_name or '\\' in decoded_name or '..' in decoded_name:
             raise HttpError(400, 'file', 'use a simple file name without paths', code='UNSAFE_FILENAME')
@@ -1574,13 +1929,6 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
             raise HttpError(413, 'file', f'files must be at most {MAX_UPLOAD // (1024 * 1024)} MB')
         if length <= 0:
             raise HttpError(400, 'file', 'the file is empty')
-        materials = store.materials(course['course_id'])
-        if len(materials) >= MAX_UPLOAD_COUNT:
-            raise HttpError(413, 'file', 'a draft can contain at most two source files',
-                            code='UPLOAD_COUNT_LIMIT')
-        if sum(item['size'] or 0 for item in materials) + length > MAX_TOTAL_UPLOAD:
-            raise HttpError(413, 'file', 'the combined uploads are too large; use under 24 MiB total',
-                            code='UPLOAD_TOTAL_LIMIT')
         data = environ['wsgi.input'].read(length)
         if len(data) != length:
             raise HttpError(400, 'file', 'the upload ended before its declared size', code='UPLOAD_TRUNCATED')
@@ -1601,11 +1949,34 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
                 raise HttpError(422, 'file', 'text files must use UTF-8 encoding', code='INVALID_TEXT_ENCODING')
             if not text.strip() or '\x00' in text:
                 raise HttpError(422, 'file', 'text files must contain readable text', code='INVALID_TEXT')
+        digest = hashlib.sha256(data).hexdigest()
+        if student_upload:
+            previous = store.student_upload_request(study_set_id, idempotency_key)
+            if previous:
+                if not hmac.compare_digest(previous['content_hash'], digest):
+                    raise HttpError(409, 'idempotency_key', 'this upload key was already used for different notes',
+                                    code='IDEMPOTENCY_CONFLICT')
+                return 201, {'name': previous['name'], 'size': previous['byte_size'],
+                             'filename': previous['filename']}
+        materials = store.materials(course['course_id'])
+        if len(materials) >= MAX_UPLOAD_COUNT:
+            raise HttpError(413, 'file', 'a draft can contain at most two source files',
+                            code='UPLOAD_COUNT_LIMIT')
+        if sum(item['size'] or 0 for item in materials) + length > MAX_TOTAL_UPLOAD:
+            raise HttpError(413, 'file', 'the combined uploads are too large; use under 24 MiB total',
+                            code='UPLOAD_TOTAL_LIMIT')
         safe = f'source_{secrets.token_hex(16)}{suffix}'
         folder = courses_root / course['course_id'] / 'uploads'
         folder.mkdir(parents=True, exist_ok=True)
         (folder / safe).write_bytes(data)
         store.add_material(course['course_id'], safe, len(data))
+        if student_upload:
+            filename = re.sub(r'[\x00-\x1f\x7f]', '', decoded_name)[:150]
+            media_type = SUPPORTED[suffix]
+            material_id = store.add_student_study_material(study_set_id, safe, filename, media_type, len(data), digest)
+            store.remember_student_upload(study_set_id, idempotency_key, material_id)
+            store.x('UPDATE student_study_sets SET status=\'draft\',updated_at=? WHERE study_set_id=?',
+                    (now(), study_set_id))
         return 201, {'name': safe, 'size': len(data)}
 
     def outline_settings(request):
@@ -1639,17 +2010,21 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
     def source_hashes(paths):
         return {path.name: file_sha256(path) for path in paths}
 
-    def outline(environ, course_id, method):
-        course = course_or_404(course_id, environ)
+    def outline(environ, course_id, method, owner_role='teacher', request_body=None):
+        course = course_or_404(course_id, environ, owner_role=owner_role)
+        if owner_role == 'student' and not student_generation_enabled():
+            raise HttpError(503, 'generation', 'student note processing is not enabled',
+                            code='STUDENT_GENERATION_DISABLED')
         if not course.get('owner_id'):
             raise HttpError(404, 'course_id', 'account-owned unit required')
         if method == 'DELETE':
             store.x('DELETE FROM generation_outlines WHERE course_id=?', (course_id,))
             return 200, {'cancelled': True}
-        topic_cap, splitting = outline_settings(read_json(environ))
+        topic_cap, splitting = outline_settings(request_body if request_body is not None else read_json(environ))
         paths = generation_materials(course_id)
         signatures = source_hashes(paths)
-        store.record_edge_event(edge_client_key(environ), 'teacher_outline', 15, 3600, 'OUTLINE_RATE_LIMIT')
+        store.record_edge_event(edge_client_key(environ), 'student_outline' if owner_role == 'student' else 'teacher_outline',
+                                15 if owner_role == 'teacher' else 2, 3600, 'OUTLINE_RATE_LIMIT')
         if worker is None or not hasattr(worker.pipeline, 'propose_outline'):
             raise HttpError(503, 'outline', 'outline provider is unavailable', code='OUTLINE_UNAVAILABLE')
         try:
@@ -1765,7 +2140,7 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
                                 code='PREFLIGHT_FAILED')
         store.record_edge_event(edge_client_key(environ), 'teacher_generate', 3, 600, 'GENERATION_RATE_LIMIT')
         job = store.create_job(course['course_id'], metadata=metadata)
-        if approved:
+        if approved and not store.student_study_set_by_course(course_id, course.get('owner_id')):
             store.x('DELETE FROM generation_outlines WHERE course_id=?', (course_id,))
         if worker is not None:
             worker.submit(job['job_id'])
@@ -1777,6 +2152,20 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
         out = {k: job[k] for k in ('job_id', 'status', 'stage', 'message', 'created_at', 'finished_at', 'error_code')}
         out['report'] = json.loads(job['report']) if job.get('report') else None
         out['preflight'] = json.loads(job['metadata_json']) if job.get('metadata_json') else {}
+        return out
+
+    def student_job_view(job):
+        out = job_view(job)
+        if not out:
+            return None
+        metadata = json.loads(job.get('metadata_json') or '{}')
+        if metadata.get('task') == 'student_outline':
+            out['status'] = 'outline_ready' if job['status'] == 'done' else (
+                'extracting' if job['status'] == 'running' else job['status'])
+        else:
+            out['status'] = 'ready' if job['status'] == 'done' else (
+                'generating' if job['status'] == 'running' else job['status'])
+        out['preflight'] = {}
         return out
 
     def teacher_course(course_id, environ=None):
@@ -1890,6 +2279,18 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
 
     def require_unit_member(course, environ, mutation=False):
         if not course.get('class_id'):
+            if course.get('owner_id') and store.student_study_set_by_course(course['course_id'], course['owner_id']):
+                token = account_cookie_token(environ)
+                user = account_store.session(token) if token else None
+                if not user or user['role'] != 'student' or user['user_id'] != course['owner_id']:
+                    raise HttpError(404, 'course_id', 'no such active unit')
+                study_set_id = store.student_study_set_by_course(course['course_id'], user['user_id'])
+                set_state = store.student_study_set(study_set_id, user['user_id'])
+                if not set_state or set_state['status'] != 'ready':
+                    raise HttpError(404, 'course_id', 'no such active unit')
+                if mutation:
+                    _, user = account_session(environ, mutation=True)
+                return user
             return
         _, user = account_session(environ, mutation=mutation)
         member = store.q('SELECT 1 FROM class_memberships WHERE class_id=? AND user_id=?',
@@ -1905,6 +2306,7 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
         if not course:
             raise HttpError(404, 'code', 'no class with that code')
         user = require_unit_member(course, environ)
+        private_study_set = bool(store.student_study_set_by_course(course['course_id'], course.get('owner_id')))
         cid = course['course_id']
         token = environ.get('HTTP_X_SESSION_TOKEN', '')
         session = (store.refresh_account_course_session(cid, user['user_id']) if user else
@@ -1922,7 +2324,7 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
             obj = objectives.setdefault(row['objective_id'], {'objective_id': row['objective_id'], 'topic_id': row['topic_id'],
                                                               'label': row['objective_label'] or row['objective_id'],
                                                               'clips': [], 'followups': {}, 'questions': [], 'retries': {}})
-            view = clip_view(row, teacher=False)
+            view = clip_view(row, teacher=False, include_sources=private_study_set)
             if row['variant_id'].startswith('intro'):
                 obj['clips'].append(view)
             else:
@@ -1931,16 +2333,20 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
             if row['objective_id'] in objectives:
                 obj = objectives[row['objective_id']]
                 if _question_data(row)['role'] == 'retry':
-                    obj['retries'][row['question_id']] = question_view(row, teacher=False)
+                    obj['retries'][row['question_id']] = question_view(row, teacher=False,
+                                                                         include_sources=private_study_set)
                 else:
-                    obj['questions'].append(question_view(row, teacher=False))
+                    obj['questions'].append(question_view(row, teacher=False, include_sources=private_study_set))
         for obj in objectives.values():
             obj['clips'].sort(key=lambda c: variant_order(c['variant_id']))
         version_id = session['version_id'] if session else store.active_version_id(cid)
-        return 200, {'title': course['title'], 'join_code': course['join_code'],
+        output = {'title': course['title'], 'join_code': course['join_code'],
                      'version': version, 'version_id': version_id, 'objectives': list(objectives.values()),
                      **({'version_update': json.loads(session['version_update'])}
                         if user and session and session.get('version_update') else {})}
+        if store.student_study_set_by_course(cid, course.get('owner_id')):
+            output.pop('join_code', None)
+        return 200, output
 
     def attempt(environ, code):
         """US-42: POST /attempts as in the MVP (Member2_SPEC), for a course's objective."""
@@ -2119,6 +2525,22 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
 
             def start_response(status, headers, exc_info=None):
                 return respond(status, headers + [('Cache-Control', 'private, no-store')], exc_info)
+        elif course and course.get('owner_id') and store.student_study_set_by_course(
+                course['course_id'], course['owner_id']):
+            token = account_cookie_token(environ)
+            user = account_store.session(token) if token else None
+            if not user or user['role'] != 'student' or user['user_id'] != course['owner_id']:
+                start_response('404 Not Found', [('Content-Type', 'text/plain'), ('Cache-Control', 'no-store')])
+                return [b'not found']
+            set_id = store.student_study_set_by_course(course['course_id'], user['user_id'])
+            study_set = store.student_study_set(set_id, user['user_id']) if set_id else None
+            if not study_set or study_set['status'] != 'ready':
+                start_response('404 Not Found', [('Content-Type', 'text/plain'), ('Cache-Control', 'no-store')])
+                return [b'not found']
+            respond = start_response
+
+            def start_response(status, headers, exc_info=None):
+                return respond(status, headers + [('Cache-Control', 'private, no-store')], exc_info)
         if len(parts) == 5 and COURSE_ID.match(parts[2]) and MEDIA_VERSION_ID.fullmatch(parts[3]) \
                 and MEDIA_NAME.fullmatch(parts[4]) \
                 and store.clip_file(parts[2], parts[4], preview_key, version_id=parts[3]):
@@ -2133,6 +2555,18 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
 
     def route(method, path, environ):
         parts = [p for p in path.split('/') if p]
+        if parts == ['admin', 'student-content-reports'] and method == 'GET':
+            require_admin(environ)
+            return 200, {'reports': store.student_content_reports()}
+        if len(parts) == 3 and parts[:2] == ['admin', 'student-content-reports'] and method == 'PATCH':
+            require_admin(environ)
+            action = read_json(environ).get('action')
+            if action not in ('dismiss', 'remove'):
+                raise HttpError(400, 'action', 'action must be dismiss or remove')
+            result = store.resolve_student_content_report(parts[2], action)
+            if result is None:
+                raise HttpError(404, 'report_id', 'no such report')
+            return 200, {'state': result}
         if parts == ['plans'] and method == 'GET':
             return 200, {'plans': [
                 {'id': 'free', 'price_label': 'Free', 'estimated_units_per_month': 3,
@@ -2270,7 +2704,8 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
             return 200, account_view(session, account_store.restore_csrf(token, session), session['expires_at'])
         if parts == ['accounts', 'me'] and method == 'DELETE':
             _, session = account_session(environ, mutation=True)
-            if not account_store.delete_account(session['user_id']):
+            deleted = account_store.delete_account(session['user_id'])
+            if not deleted:
                 raise HttpError(404, 'account', 'account no longer exists')
             response_headers.items.append(('Set-Cookie',
                 'clipcademy_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax'))
@@ -2444,6 +2879,278 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
                 course_or_404(rest[1], environ)
                 store.delete(rest[2], rest[3], rest[1])
                 return 200, {'deleted': rest[3]}
+        elif parts[:1] == ['student']:
+            _, user = account_session(environ, mutation=method in ('POST', 'PUT', 'PATCH', 'DELETE'))
+            if user['role'] != 'student':
+                raise HttpError(403, 'role', 'student account required')
+            if parts == ['student', 'study-sets'] and method == 'GET':
+                sets = store.student_study_sets(user['user_id'])
+                for item in sets:
+                    course = store.student_study_course(item['study_set_id'], user['user_id'])
+                    item['progress'] = store.unit_progress(course['course_id'], user['user_id']) \
+                        if course and item['status'] == 'ready' else None
+                return 200, {'study_sets': sets,
+                             'generation_enabled': student_generation_enabled(),
+                             'privacy_notice': student_generation_notice(),
+                             'daily_job_limit': student_daily_job_limit()}
+            if parts == ['student', 'study-sets'] and method == 'POST':
+                body = read_json(environ)
+                title = body.get('title')
+                if not isinstance(title, str) or not title.strip() or len(title.strip()) > 120:
+                    raise HttpError(400, 'title', 'title is required and must be at most 120 characters')
+                subject = body.get('subject')
+                if subject is not None and (not isinstance(subject, str) or len(subject.strip()) > 80):
+                    raise HttpError(400, 'subject', 'subject must be text of at most 80 characters')
+                exam_date = body.get('exam_date')
+                if exam_date is not None:
+                    try:
+                        datetime.strptime(exam_date, '%Y-%m-%d')
+                    except (ValueError, TypeError):
+                        raise HttpError(400, 'exam_date', 'exam date must use YYYY-MM-DD')
+                study_set = store.create_student_study_set(user['user_id'], title.strip(),
+                                                           subject.strip() or None if subject is not None else None,
+                                                           exam_date)
+                return 201, study_set
+            if len(parts) == 3 and parts[:2] == ['student', 'study-sets']:
+                study_set_id = parts[2]
+                study_set = store.student_study_set(study_set_id, user['user_id'])
+                if not study_set:
+                    raise HttpError(404, 'study_set_id', 'no such study set')
+                if method == 'GET':
+                    course = store.student_study_course(study_set_id, user['user_id'])
+                    return 200, {**study_set, 'materials': store.student_study_materials(study_set_id, user['user_id']),
+                                 'outline': store.student_study_outline(study_set_id, user['user_id']),
+                                 'generation_enabled': student_generation_enabled(),
+                                 'privacy_notice': student_generation_notice(),
+                                 'quota_remaining': student_daily_quota(user['user_id']),
+                                 'progress': store.unit_progress(course['course_id'], user['user_id'])
+                                 if course and study_set['status'] == 'ready' else None,
+                                 'job': student_job_view(store.latest_job(course['course_id'])) if course else None}
+                if method == 'PATCH':
+                    body = read_json(environ)
+                    fields = {}
+                    if 'title' in body:
+                        title = body['title']
+                        if not isinstance(title, str) or not title.strip() or len(title.strip()) > 120:
+                            raise HttpError(400, 'title', 'title is required and must be at most 120 characters')
+                        fields['title'] = title.strip()
+                    if 'subject' in body:
+                        subject = body['subject']
+                        if subject is not None and (not isinstance(subject, str) or len(subject.strip()) > 80):
+                            raise HttpError(400, 'subject', 'subject must be text of at most 80 characters')
+                        fields['subject'] = subject.strip() or None if subject is not None else None
+                    if 'exam_date' in body:
+                        exam_date = body['exam_date']
+                        if exam_date is not None:
+                            try:
+                                datetime.strptime(exam_date, '%Y-%m-%d')
+                            except (ValueError, TypeError):
+                                raise HttpError(400, 'exam_date', 'exam date must use YYYY-MM-DD')
+                        fields['exam_date'] = exam_date
+                    if 'archived' in body:
+                        if type(body['archived']) is not bool:
+                            raise HttpError(400, 'archived', 'archived must be true or false')
+                        fields['status'] = 'archived' if body['archived'] else 'draft'
+                    updated = store.update_student_study_set(study_set_id, user['user_id'], fields)
+                    return 200, updated
+                if method == 'DELETE':
+                    store.delete_student_study_set(study_set_id, user['user_id'])
+                    return 200, {'deleted': True}
+            if len(parts) == 4 and parts[:2] == ['student', 'study-sets']:
+                study_set_id, action = parts[2], parts[3]
+                study_set = store.student_study_set(study_set_id, user['user_id'])
+                course = store.student_study_course(study_set_id, user['user_id'])
+                if not study_set or not course:
+                    raise HttpError(404, 'study_set_id', 'no such study set')
+                if action == 'materials' and method == 'GET':
+                    return 200, {'materials': store.student_study_materials(study_set_id, user['user_id']),
+                                 'generation_enabled': student_generation_enabled(),
+                                 'privacy_notice': student_generation_notice(),
+                                 'quota_remaining': student_daily_quota(user['user_id'])}
+                if action == 'reports' and method == 'POST':
+                    if study_set['status'] != 'ready':
+                        raise HttpError(409, 'study_set_id', 'only ready study sets can be reported',
+                                        code='REPORT_NOT_AVAILABLE')
+                    request = read_json(environ)
+                    category = request.get('category')
+                    if category not in ('incorrect', 'unsafe', 'source_mismatch', 'other'):
+                        raise HttpError(400, 'category', 'choose an available report category')
+                    content_id = request.get('content_id')
+                    if content_id is not None and (not isinstance(content_id, str) or len(content_id) > 120):
+                        raise HttpError(400, 'content_id', 'content ID must be at most 120 characters')
+                    description = request.get('description')
+                    if description is not None and (not isinstance(description, str) or len(description.strip()) > 500):
+                        raise HttpError(400, 'description', 'description must be text of at most 500 characters')
+                    report_id = store.report_student_content(study_set_id, user['user_id'], category, content_id,
+                                                             description.strip() if description else None)
+                    return 201, {'report_id': report_id, 'state': 'pending'}
+                if action == 'outline' and method == 'POST':
+                    if not student_generation_enabled():
+                        raise HttpError(503, 'generation', 'student note processing is not enabled',
+                                        code='STUDENT_GENERATION_DISABLED')
+                    request = read_json(environ)
+                    cap = request.get('topic_cap', 4)
+                    if type(cap) is not int or not 1 <= cap <= 4:
+                        raise HttpError(400, 'topic_cap', 'choose from 1 to 4 topics', code='INVALID_TOPIC_CAP')
+                    key = environ.get('HTTP_IDEMPOTENCY_KEY', '')
+                    if not re.fullmatch(r'[A-Za-z0-9._:-]{8,100}', key):
+                        raise HttpError(400, 'idempotency_key', 'include a valid Idempotency-Key header',
+                                        code='IDEMPOTENCY_KEY_REQUIRED')
+                    with store.lock:
+                        existing = store.student_outline_request(study_set_id, key)
+                        if existing and store.job(existing):
+                            return 202, student_job_view(store.job(existing))
+                        active = store.q("SELECT 1 FROM jobs WHERE course_id=? AND status IN ('queued','running') LIMIT 1",
+                                         (course['course_id'],))
+                        if active:
+                            raise HttpError(409, 'job', 'this study set already has an active job', code='GENERATION_BUSY')
+                        paths = generation_materials(course['course_id'])
+                        signatures = source_hashes(paths)
+                        if worker is None or not hasattr(worker.pipeline, 'propose_outline'):
+                            raise HttpError(503, 'outline', 'outline provider is unavailable', code='OUTLINE_UNAVAILABLE')
+                        topic_cap, splitting = outline_settings(request)
+                        store.record_edge_event(edge_client_key(environ), 'student_outline', 2, 3600,
+                                                'OUTLINE_RATE_LIMIT')
+                        metadata = {'task': 'student_outline', 'study_set_id': study_set_id,
+                                    'topic_cap': topic_cap, 'splitting_instructions': splitting,
+                                    'sources': signatures, 'deadline_seconds': 90}
+                        job = store.create_student_outline_job(course['course_id'], metadata)
+                        store.remember_student_outline(study_set_id, key, job['job_id'])
+                        store.set_student_study_status(course['course_id'], 'processing')
+                        worker.submit(job['job_id'])
+                        return 202, student_job_view(job)
+                if action == 'outline' and method == 'PATCH':
+                    if not student_generation_enabled():
+                        raise HttpError(503, 'generation', 'student note processing is not enabled',
+                                        code='STUDENT_GENERATION_DISABLED')
+                    request = read_json(environ)
+                    if not isinstance(request.get('topics'), list) or not 1 <= len(request['topics']) <= 4:
+                        raise HttpError(400, 'topics', 'keep between 1 and 4 topics')
+                    rows = store.q('SELECT payload FROM generation_outlines WHERE course_id=? AND outline_id=?',
+                                   (course['course_id'], request.get('outline_id')))
+                    if not rows:
+                        raise HttpError(409, 'outline_id', 'review a current outline before generation',
+                                        code='OUTLINE_REQUIRED')
+                    payload = json.loads(rows[0]['payload'])
+                    objectives = payload['breakdown'].get('objectives', [])
+                    by_id = {item.get('objective_id'): item for item in objectives}
+                    selected, seen = [], set()
+                    for topic in request['topics']:
+                        topic_id, title = topic.get('topic_id'), topic.get('title')
+                        if topic_id not in by_id or topic_id in seen or not isinstance(title, str) or \
+                                not title.strip() or len(title.strip()) > 120:
+                            raise HttpError(400, 'topics', 'topics must use current outline IDs and titles up to 120 characters')
+                        seen.add(topic_id)
+                        selected.append({**by_id[topic_id], 'label': title.strip()})
+                    payload['breakdown']['objectives'] = selected
+                    store.x('UPDATE generation_outlines SET payload=? WHERE course_id=? AND outline_id=?',
+                            (json.dumps(payload, ensure_ascii=False), course['course_id'], request['outline_id']))
+                    return 200, {'outline_id': request['outline_id'],
+                                 'topics': [{'topic_id': item['objective_id'], 'title': item['label'],
+                                             'rationale': item.get('rationale', '')} for item in selected]}
+                if action == 'generate' and method == 'POST':
+                    if not student_generation_enabled():
+                        raise HttpError(503, 'generation', 'student generation is not enabled',
+                                        code='STUDENT_GENERATION_DISABLED')
+                    key = environ.get('HTTP_IDEMPOTENCY_KEY', '')
+                    if not re.fullmatch(r'[A-Za-z0-9._:-]{8,100}', key):
+                        raise HttpError(400, 'idempotency_key', 'include a valid Idempotency-Key header',
+                                        code='IDEMPOTENCY_KEY_REQUIRED')
+                    with store.lock:
+                        existing = store.student_generation_request(study_set_id, key)
+                        if existing:
+                            job = store.job(existing)
+                            if job:
+                                return 202, student_job_view(job)
+                        active = store.q("SELECT 1 FROM jobs j JOIN courses c USING(course_id) "
+                                         "WHERE c.owner_id=? AND j.status IN ('queued','running') LIMIT 1",
+                                         (user['user_id'],))
+                        if active:
+                            raise HttpError(409, 'job', 'a study set is already generating', code='GENERATION_BUSY')
+                        if student_daily_quota(user['user_id']) <= 0:
+                            raise HttpError(429, 'quota', 'daily study-set generation limit reached',
+                                            code='GENERATION_QUOTA')
+                        request = read_json(environ)
+                        status, result = queue_generation(environ, course, request)
+                        store.remember_student_generation(study_set_id, key, result['job_id'])
+                        store.x("UPDATE student_study_sets SET status='processing',updated_at=? WHERE study_set_id=?",
+                                (now(), study_set_id))
+                        return status, result
+            if len(parts) == 3 and parts[:2] == ['student', 'study-jobs'] and method == 'GET':
+                job = store.job(parts[2])
+                if not job or not store.student_study_set_by_course(job['course_id'], user['user_id']):
+                    raise HttpError(404, 'job_id', 'no such study job')
+                return 200, student_job_view(job)
+            if len(parts) == 4 and parts[:2] == ['student', 'study-jobs'] and parts[3] == 'retry' \
+                    and method == 'POST':
+                if not student_generation_enabled():
+                    raise HttpError(503, 'generation', 'student generation is not enabled',
+                                    code='STUDENT_GENERATION_DISABLED')
+                failed = store.job(parts[2])
+                if not failed or not store.student_study_set_by_course(failed['course_id'], user['user_id']):
+                    raise HttpError(404, 'job_id', 'no such study job')
+                if failed['status'] != 'failed':
+                    raise HttpError(409, 'job_id', 'only a failed study job can be retried', code='RETRY_NOT_ALLOWED')
+                study_set_id = store.student_study_set_by_course(failed['course_id'], user['user_id'])
+                course = store.student_study_course(study_set_id, user['user_id'])
+                key = environ.get('HTTP_IDEMPOTENCY_KEY', '')
+                if not re.fullmatch(r'[A-Za-z0-9._:-]{8,100}', key):
+                    raise HttpError(400, 'idempotency_key', 'include a valid Idempotency-Key header',
+                                    code='IDEMPOTENCY_KEY_REQUIRED')
+                with store.lock:
+                    existing = store.student_generation_request(study_set_id, key)
+                    if existing and store.job(existing):
+                        return 202, student_job_view(store.job(existing))
+                    if store.q("SELECT 1 FROM jobs WHERE course_id=? AND status IN ('queued','running') LIMIT 1",
+                                (failed['course_id'],)):
+                        raise HttpError(409, 'job', 'this study set already has an active job', code='GENERATION_BUSY')
+                    if student_daily_quota(user['user_id']) <= 0:
+                        raise HttpError(429, 'quota', 'daily study-set generation limit reached',
+                                        code='GENERATION_QUOTA')
+                    saved_outline = store.student_study_outline(study_set_id, user['user_id'])
+                    if not saved_outline:
+                        raise HttpError(409, 'outline_id', 'prepare a new outline before retrying',
+                                        code='OUTLINE_REQUIRED')
+                    status, result = queue_generation(environ, course, {'outline_id': saved_outline['outline_id']})
+                    store.remember_student_generation(study_set_id, key, result['job_id'])
+                    store.set_student_study_status(failed['course_id'], 'processing')
+                    return status, student_job_view(store.job(result['job_id']))
+            if len(parts) == 5 and parts[:2] == ['student', 'study-sets'] and parts[3] == 'materials' \
+                    and method == 'PUT':
+                study_set_id, filename = parts[2], parts[4]
+                study_set = store.student_study_set(study_set_id, user['user_id'])
+                course = store.student_study_course(study_set_id, user['user_id'])
+                if not study_set or not course:
+                    raise HttpError(404, 'study_set_id', 'no such study set')
+                with store.lock:
+                    status, result = upload(environ, course['course_id'], filename, owner_role='student',
+                                            study_set_id=study_set_id)
+                return status, {**result, 'filename': unquote(filename)}
+            if len(parts) == 4 and parts[:2] == ['student', 'study-sets'] and parts[3] == 'course' \
+                    and method == 'GET':
+                course = store.student_study_course(parts[2], user['user_id'])
+                if not course:
+                    raise HttpError(404, 'study_set_id', 'no such study set')
+                return student_course(course['join_code'], environ)
+            if len(parts) == 5 and parts[:2] == ['student', 'study-sets'] and parts[3] == 'course':
+                course = store.student_study_course(parts[2], user['user_id'])
+                if not course:
+                    raise HttpError(404, 'study_set_id', 'no such study set')
+                code, action = course['join_code'], parts[4]
+                if action == 'sessions' and method == 'POST':
+                    return create_student_session(code, environ)
+                if action == 'attempts' and method == 'POST':
+                    with course_attempt_lock, store.lock:
+                        return attempt(environ, code)
+                if action == 'progress' and method == 'POST':
+                    return progress_route(environ, code)
+                if action == 'views' and method == 'POST':
+                    with store.lock:
+                        return unit_view_route(environ, code)
+                if action == 'restart' and method == 'POST':
+                    with course_attempt_lock, store.lock:
+                        return restart_route(environ, code)
+            raise HttpError(404, 'path', f'no endpoint at {method} {path}')
         elif parts[:2] == ['classes', 'join'] and (
                 (len(parts) == 2 and method == 'POST') or (len(parts) == 3 and method in ('GET', 'POST'))):
             _, user = account_session(environ, mutation=method == 'POST')
@@ -2508,7 +3215,7 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
         if origin and origin in allowed_origins:
             cors_headers += [('Access-Control-Allow-Origin', origin), ('Access-Control-Allow-Credentials', 'true'),
                              ('Vary', 'Origin')]
-        elif origin and not same_origin(environ, origin) and path.startswith(('/teacher/', '/classes', '/accounts', '/feedback', '/waitlist',
+        elif origin and not same_origin(environ, origin) and path.startswith(('/teacher/', '/student/', '/classes', '/accounts', '/feedback', '/waitlist',
                                          '/testimonials')):
             start_response('403 Forbidden', [('Content-Type', 'application/json; charset=utf-8'),
                                              ('Cache-Control', 'no-store')])
@@ -2518,7 +3225,8 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
                 start_response('403 Forbidden', cors_headers)
                 return [b'']
             cors_headers += [('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, OPTIONS'),
-                             ('Access-Control-Allow-Headers', 'Content-Type, X-CSRF-Token, If-Match, X-Admin-Token'),
+                             ('Access-Control-Allow-Headers', 'Content-Type, X-CSRF-Token, If-Match, X-Admin-Token, '
+                              'Idempotency-Key, X-Notes-Rights-Confirmed'),
                              ('Access-Control-Max-Age', '600')]
             start_response('204 No Content', cors_headers)
             return [b'']

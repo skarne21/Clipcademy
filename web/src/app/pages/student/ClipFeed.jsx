@@ -204,6 +204,7 @@ export function ClipFeed({ clips, name, kind = 'lesson', start = 0, endText, don
                 </video>
               )}
               <h2 className="feed-title">{c.title}</h2>
+              {c.source_refs?.length > 0 && <p className="muted small">Sources: {c.source_refs.join(', ')}</p>}
             </div>
           </section>
         ))}

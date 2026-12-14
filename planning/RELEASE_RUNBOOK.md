@@ -6,13 +6,16 @@ as `needs a person` until someone records a result.
 
 ## 1. Before a release
 
-1. CI is green on the commit: Python tests (including the restore rehearsal and the grading transition table in
-   `learning/test_release.py`), the web build, the mocked browser tests, and the **showcase gate** (demo seed, preflight
-   and the real-server visitor path). CI uploads `release-evidence/` with `record.json`, `record.md` and `smoke.json`.
-2. Back up the live data folder (section 3) and keep the archive off the data volume.
-3. Deploy a build with a unique build ID (`CLIPCADEMY_BUILD_ID`, also listed in `CLIPCADEMY_BUILD_IDS` for the study
+1. Before any real student invitation, complete and approve [`PILOT_PRIVACY_GATE.md`](PILOT_PRIVACY_GATE.md). This is
+   a human release gate; CI passing or a seeded demo does not satisfy it.
+2. CI is green on the commit: Python tests (including the restore rehearsal and the grading transition table in
+   `learning/test_release.py`), the React Vitest suite, the React browser journey against the offline-provider server,
+   the legacy browser smoke tests, the web build, and the **showcase gate**. CI uploads `release-evidence/` with
+   `record.json`, `record.md` and `smoke.json`.
+3. Back up the live data folder (section 3) and keep the archive off the data volume.
+4. Deploy a build with a unique build ID (`CLIPCADEMY_BUILD_ID`, also listed in `CLIPCADEMY_BUILD_IDS` for the study
    app's event check).
-4. Run the preflight against the deployed URL, on the server so the storage checks run:
+5. Run the preflight against the deployed URL, on the server so the storage checks run:
 
    ```sh
    python3 learning/preflight.py --url https://<host> --code <class code> --data /data --json smoke.json
@@ -20,13 +23,15 @@ as `needs a person` until someone records a result.
 
    It checks pages, the teacher lock, the class route, **every** published clip with a byte-range request and every
    caption file, and disk. The historical 0/35 deployed-media failure is the case this check exists for.
-5. **Needs a person:** one full teacher flow (create, upload, generate, review, reject, regenerate, publish) and one full
-   student flow on the deployed build, and the real-phone checks in section 5.
-6. Write the release record:
+6. **Needs a person:** one full teacher flow (create, upload, generate, review, reject, regenerate, publish) and one full
+   student flow on the deployed build, and the real-phone checks in section 5. For a real-student pilot, link the
+   completed privacy gate and record its approval in the release evidence.
+7. Write the release record:
 
    ```sh
    python3 learning/release_record.py --out release/<date>-record --smoke smoke.json \
      --build-id <id> --deployed-url https://<host> --gate ci=success \
+     --human privacy_gate_approved="pass: <reviewer>, <date>, <evidence path>" \
      --human deployed_teacher_flow="pass: <name>, <date>" ...
    ```
 

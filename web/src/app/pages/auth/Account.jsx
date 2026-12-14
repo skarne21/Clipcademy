@@ -46,13 +46,15 @@ export function Account() {
           </div>
         </Card>
         <Card title="Delete account">
-          <p className="muted">This removes your name, email and answers. It can’t be undone.</p>
+          <p className="muted">This removes your name, email and account data. For teachers, it also removes their classes, units, uploaded notes and generated media. It can’t be undone.</p>
           <Button variant="danger" onClick={() => setOpen(true)}>Delete my account</Button>
         </Card>
       </div>
       <Modal open={open} title="Delete your account?" onClose={() => { setOpen(false); setError(null); setConfirm('') }}>
         <form className="stack" onSubmit={remove}>
-          <p>Your classes{user.role === 'teacher' ? ' and units' : ' and progress'} will be removed. To confirm, type <strong>{user.email}</strong>.</p>
+          <p>{user.role === 'teacher'
+            ? 'Your classes, units, uploaded notes and generated media will be removed.'
+            : 'Your class memberships and progress will be removed.'} To confirm, type <strong>{user.email}</strong>.</p>
           <Field label="Your email" type="email" autoComplete="off" value={confirm}
             onChange={(e) => setConfirm(e.target.value)} error={error} />
           <div className="modal-foot">

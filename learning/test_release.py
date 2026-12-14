@@ -19,7 +19,51 @@ import backup  # noqa: E402
 import courses  # noqa: E402
 import demo  # noqa: E402
 import grading  # noqa: E402
+import release_record  # noqa: E402
 from test_courses import call  # noqa: E402
+
+
+class PrivacyReleaseGate(unittest.TestCase):
+    def test_release_record_requires_a_named_privacy_gate_approval(self):
+        with tempfile.TemporaryDirectory() as temp:
+            smoke = Path(temp) / 'smoke.json'
+            smoke.write_text('{"ok": true, "url": "https://example.test", "class_code": "ABC123", "checks": []}',
+                             encoding='utf-8')
+            record = release_record.build({'ci': 'success'}, smoke_path=smoke, human={})
+        self.assertIn('privacy_gate_approved', record['human_gates'])
+        self.assertEqual(record['human_gates']['privacy_gate_approved'], 'needs a person')
+        self.assertFalse(record['releasable'])
+
+    def test_documented_human_gate_evidence_counts_as_pass(self):
+        with tempfile.TemporaryDirectory() as temp:
+            smoke = Path(temp) / 'smoke.json'
+            smoke.write_text('{"ok": true, "url": "https://example.test", "class_code": "ABC123", "checks": []}',
+                             encoding='utf-8')
+            human = {key: 'pass: Reviewer One, 2026-12-07, evidence.md'
+                     for key, _ in release_record.HUMAN_GATES}
+            record = release_record.build({'ci': 'success'}, smoke_path=smoke, human=human)
+        self.assertTrue(record['releasable'])
+
+    def test_placeholder_human_gate_evidence_does_not_count_as_pass(self):
+        with tempfile.TemporaryDirectory() as temp:
+            smoke = Path(temp) / 'smoke.json'
+            smoke.write_text('{"ok": true, "url": "https://example.test", "class_code": "ABC123", "checks": []}',
+                             encoding='utf-8')
+            human = {key: 'pass: <reviewer>, <date>, <evidence path>'
+                     for key, _ in release_record.HUMAN_GATES}
+            record = release_record.build({'ci': 'success'}, smoke_path=smoke, human=human)
+        self.assertFalse(record['releasable'])
+
+    def test_privacy_gate_needs_reviewer_date_and_evidence_reference(self):
+        with tempfile.TemporaryDirectory() as temp:
+            smoke = Path(temp) / 'smoke.json'
+            smoke.write_text('{"ok": true, "url": "https://example.test", "class_code": "ABC123", "checks": []}',
+                             encoding='utf-8')
+            human = {key: 'pass: Reviewer One, 2026-12-07, evidence.md'
+                     for key, _ in release_record.HUMAN_GATES}
+            human['privacy_gate_approved'] = 'pass: Reviewer One, 2026-12-07'
+            record = release_record.build({'ci': 'success'}, smoke_path=smoke, human=human)
+        self.assertFalse(record['releasable'])
 
 
 class RestoreRehearsal(unittest.TestCase):
