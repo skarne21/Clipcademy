@@ -8,11 +8,12 @@ Set these only in the server's secret/configuration store, never in browser vari
 
 ```text
 CLIPCADEMY_STUDENT_GENERATION_ENABLED=true
+CLIPCADEMY_STUDENT_GEMINI_PAID_SERVICE_CONFIRMED=true
 CLIPCADEMY_STUDENT_DAILY_JOBS=1
 CLIPCADEMY_STUDENT_DATA_NOTICE=<approved notice text>
 ```
 
-The job limit accepts values from 1 to 5 and defaults to 1. The generation flag defaults off. A notice is required in addition to the flag; a missing notice keeps generation disabled.
+The job limit accepts values from 1 to 5 and defaults to 1. All three controls are required for student note upload/generation: the generation flag defaults off, the paid-service confirmation defaults off, and a missing data notice keeps generation disabled. The paid-service setting is an operator attestation; the app does not query Google Cloud billing. Set it only after verifying the exact project used by `GEMINI_API_KEY` has active Cloud Billing and that student requests use that project.
 
 ## Required notice content
 
@@ -24,8 +25,18 @@ Before enabling the feature, replace the placeholder with concise, approved lang
 - how long source files and generated content are retained, including backups;
 - how a student can delete the material and request account-data deletion;
 - any age, guardian-consent, or cohort restrictions for the pilot.
+- that the Gemini API account is the paid service tier; unpaid service terms permit product improvement and human review of inputs and outputs.
 
 Do not enable the flag with a generic placeholder or unverified provider claims. The notice is returned by the authenticated study-set API and displayed before upload/generation. Revisit it whenever providers, retention, access, or pilot eligibility change.
+
+## Provider and audience gates
+
+- Google’s current [Gemini API Additional Terms](https://ai.google.dev/gemini-api/terms) distinguish unpaid from paid service. Unpaid service may use submitted content and responses to improve products and may involve human review; the terms warn against submitting sensitive, confidential, or personal information. The paid Gemini API tier requires the API to be called through a Cloud project with an active billing account; Google says it does not use prompts/responses to improve products, but retains them for a limited period for abuse and legal purposes. Google's [abuse monitoring page](https://ai.google.dev/gemini-api/docs/usage-policies) currently states 55 days. Verify the exact project and account before enabling.
+- The same Gemini terms say API users must be at least 18 and the API must not be used in API clients directed toward or likely to be accessed by people under 18. ClipCademy’s college context does not establish that the app cannot be accessed by minors; no age verification or under-18 access restriction is documented. Treat this as an unresolved provider eligibility blocker, even for a pilot intended only for adults, until the product audience and access controls are reviewed.
+- ElevenLabs’ [Zero Retention Mode documentation](https://elevenlabs.io/docs/eleven-api/resources/zero-retention-mode) says default history preservation is enabled; API deletion removes the associated audio/text from its database, while debugging/moderation logs may remain and database items can remain in backups up to 30 days. Zero Retention Mode is an enterprise option. Verify the actual workspace tier/settings and applicable terms before representing any retention promise.
+- The code sends full uploaded notes (including PDFs) to Gemini during outline/generation. Generated narration text may be sent to ElevenLabs when that voice provider is configured. See `learning/course_worker.py`, `video/course/generate.py`, `video/course/gemini.py`, and `video/course/course_tts.py`.
+
+This section records a code and public-terms review, not acceptance of provider terms, a legal determination, or approval to recruit. No real-student invitation or generation enablement until the blockers in `PILOT_PRIVACY_GATE.md` are resolved by the named owner and reviewer.
 
 ## Runtime behavior
 

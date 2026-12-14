@@ -1700,8 +1700,10 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
         return os.environ.get('CLIPCADEMY_STUDENT_DATA_NOTICE', '').strip()[:1500]
 
     def student_generation_enabled():
-        return (os.environ.get('CLIPCADEMY_STUDENT_GENERATION_ENABLED', '').strip().lower() in ('1', 'true', 'yes')
-                and bool(student_generation_notice()))
+        enabled = os.environ.get('CLIPCADEMY_STUDENT_GENERATION_ENABLED', '').strip().lower() in ('1', 'true', 'yes')
+        paid_service_confirmed = os.environ.get('CLIPCADEMY_STUDENT_GEMINI_PAID_SERVICE_CONFIRMED', '') \
+            .strip().lower() in ('1', 'true', 'yes')
+        return enabled and paid_service_confirmed and bool(student_generation_notice())
 
     def student_daily_job_limit():
         try:

@@ -8,7 +8,7 @@
 
 **GitHub issue:** [#159](https://github.com/skarne21/Clipcademy/issues/159)
 
-**Status:** Implemented locally. Backend tests are pending because no Python runtime is available in this environment.
+**Status:** Implemented locally; the full `learning` backend suite passes (341 tests) under Python 3.11.
 
 **User story**
 
@@ -30,7 +30,7 @@ As a student, I want to create and manage a private study set, so I can organize
 
 **GitHub issue:** [#160](https://github.com/skarne21/Clipcademy/issues/160)
 
-**Status:** Implemented locally; feature remains disabled until an operator supplies an approved privacy notice and enables the server flag. Python backend tests are pending because no Python runtime is available in this environment.
+**Status:** Implemented locally; the full `learning` backend suite passes (341 tests). The feature remains disabled until an operator supplies an approved privacy notice, verifies the paid Gemini project, and enables the server flag.
 
 **User story**
 
@@ -49,7 +49,7 @@ As a student, I want to upload supported notes after seeing file limits, process
 
 **GitHub issue:** [#161](https://github.com/skarne21/Clipcademy/issues/161)
 
-**Status:** Implemented locally with an asynchronous outline job, bounded/editable topics, source fingerprint validation, and cost/quota estimate. Python backend tests are pending because no Python runtime is available in this environment.
+**Status:** Implemented locally with an asynchronous outline job, bounded/editable topics, source fingerprint validation, and cost/quota estimate. The full `learning` backend suite passes (341 tests).
 
 **User story**
 
@@ -67,7 +67,7 @@ As a student, I want to inspect, remove, and rename topics extracted from my not
 
 **GitHub issue:** [#162](https://github.com/skarne21/Clipcademy/issues/162)
 
-**Status:** Implemented locally with idempotent generation/retry, safe job polling, validation, source references, and report/review pause flow. Python backend tests are pending because no Python runtime is available in this environment.
+**Status:** Implemented locally with idempotent generation/retry, safe job polling, validation, source references, and report/review pause flow. The full `learning` backend suite passes (341 tests).
 
 **User story**
 
@@ -85,7 +85,7 @@ As a student, I want generation to continue safely in the background and resume 
 
 **GitHub issue:** [#163](https://github.com/skarne21/Clipcademy/issues/163)
 
-**Status:** Implemented locally using the private course/session/progress/player path; React focused tests pass. Python backend tests are pending because no Python runtime is available in this environment.
+**Status:** Implemented locally using the private course/session/progress/player path; React tests pass and the full `learning` backend suite passes (341 tests).
 
 **User story**
 
@@ -111,7 +111,9 @@ As the pilot owner, I want evidence for data flows, provider terms, age/consent 
 
 **Acceptance criteria**
 
-- Every privacy gate item names an owner and evidence location, including provider data use/retention, audience age, consent/IRB decision, note rights, backup expiry, and deletion contact.
+- Every privacy gate item names an owner and evidence location, including provider data use/retention and account tier, Gemini API audience eligibility (including its under-18 client restriction), consent/IRB decision, note rights, backup expiry, and deletion contact.
 - Student generation remains behind a server-side feature flag and operator-adjustable quota.
 - Real-student invitations are blocked until the checklist is complete and a named reviewer records approval.
 - A small consented cohort readout reports quality, cost, first-question activation, and return without raw note text or credentials in analytics.
+
+**Current blocker:** The current Gemini API terms disallow API clients directed toward or likely to be accessed by people under 18. The pilot owner must verify product audience/access eligibility, the paid Cloud project, and UVA's IRB/consent requirements before approval. The research is documented in `planning/PILOT_PRIVACY_GATE.md`; the gate remains blocked.

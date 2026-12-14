@@ -15,6 +15,7 @@ closed** (board resolution 3, spec mandate 10).
 | Review records | `courses.db` `course_reviews`: reviewer name as typed, decision, checklist, reason, corrections, review time, upload-to-decision time, manifest hash | None | Not enforced | Manual only |
 | Student session | Browser `localStorage`: session ID, 128-bit session token, class code and progress. `courses.db` `course_sessions`: session ID, **SHA-256 of the token only**, pinned version, expiry; `course_progress`: grading state and revision per topic | **No third party.** No student data is ever sent to Gemini or ElevenLabs; students never trigger a provider call | Session expires after 30 days without use, at most 60 days after joining; rows are not deleted on expiry (spec default: 180 days after the pilot ends) | Manual delete by session ID; no "My data" panel yet (spec §3.11) |
 | Student answers and confidence | `courses.db` `course_attempts`: each attempt's request (selected choice, confidence, question, session ID) and result, stored durably for idempotent retries (Member A, A2) | No third party | Not enforced | Manual delete by session ID |
+| Student self-study notes, outlines and generated content | `/data/courses/<course_id>/uploads/`; `courses.db` `student_study_sets`, `student_study_materials`, `generation_outlines`, jobs, drafts, clips, questions, progress; `/data/courses/<course_id>/media/` | Gemini receives uploaded files (PDF inline/base64) and generation context including set title; configured ElevenLabs TTS receives generated narration text. No separate account ID is intentionally included in provider requests. | App has no scheduled source-upload retention; content remains until set/account deletion. Provider retention depends on the actual account/tier/settings. Host log and backup retention are unknown. | Set/account deletion removes local rows/files; it cannot remove provider logs or external backups. Rehearse and document backup expiry separately. |
 | Join and session rate-limit events | `courses.db` `course_join_events`: **SHA-256 of the client IP**, course, event type, time | No third party | 24 hours | Deleted automatically after 24 hours |
 | Biology study app events and attempts | `/data/study.db` (participant code `P01`…, events, attempts, build ID) | No third party | Per the alpha consent form | Per the alpha consent form |
 | Teacher password and session | Password: server environment variable only, sent once at sign-in. Session: `HttpOnly` `Secure` `SameSite=Lax` cookie; `courses.db` `teacher_sessions` stores only hashes of the session and CSRF tokens; the CSRF token is in the tab's `sessionStorage` | None | 8 hours | Sign-out deletes the session; expired rows are removed when next read |
@@ -24,8 +25,7 @@ closed** (board resolution 3, spec mandate 10).
 
 ## Rules the code already follows
 
-- No student identifier, answer or free text is sent to a model provider; providers are called only while a teacher's
-  draft is generated (`video/course/`), never in a student request.
+- Classroom practice does not call model providers or send student answers/identifiers. **Student self-study is an exception:** uploaded notes and the set title are sent to Gemini during outline/generation, and generated narration can be sent to ElevenLabs. The user-provided set title can contain identifying text, so disclose this and discourage entering personal details.
 - Generated drafts are private: student routes and media URLs cannot reach them without the draft's private key.
 - Provider error bodies, keys and stack traces are kept out of teacher-facing errors.
 
@@ -34,6 +34,7 @@ closed** (board resolution 3, spec mandate 10).
 | Item | Owner | Status |
 | --- | --- | --- |
 | Confirm Gemini API terms: no training on submitted data, retention period, tier used | Security and privacy lead | **Not done** (must be confirmed with the provider, not assumed) |
+| Student self-study audience eligibility under Gemini API age terms; prove active-paid project and document paid-tier abuse retention | Product/security owner | **Blocked**: app audience/access policy and exact API project billing are unknown; see `PILOT_PRIVACY_GATE.md` |
 | Confirm ElevenLabs API terms: no training, retention period, tier used | Security and privacy lead | **Not done** |
 | Send excerpts, not whole files, to Gemini; or record the whole-file upload as an accepted risk | Member A (A3/A4) | Not built |
 | Retention periods and a cleanup job for uploads, sessions, attempts and rejected drafts | Member A (A1) | Partly built: superseded versions are cleaned up after 30 days; the rest is not |

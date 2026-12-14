@@ -255,6 +255,15 @@ class AccountApiTests(unittest.TestCase):
 
         with patch.dict('os.environ', {'CLIPCADEMY_STUDENT_GENERATION_ENABLED': 'true',
                                        'CLIPCADEMY_STUDENT_DATA_NOTICE': 'Synthetic data test notice.'}):
+            status, _, unverified_tier = self.call('PUT', f'{base}/materials/lecture.txt', notes,
+                                                    {**student, 'Idempotency-Key': 'notes-upload-unpaid',
+                                                     'X-Notes-Rights-Confirmed': 'true'})
+            self.assertEqual((status, unverified_tier['error']['code']),
+                             (503, 'STUDENT_GENERATION_DISABLED'))
+
+        with patch.dict('os.environ', {'CLIPCADEMY_STUDENT_GENERATION_ENABLED': 'true',
+                                       'CLIPCADEMY_STUDENT_GEMINI_PAID_SERVICE_CONFIRMED': 'true',
+                                       'CLIPCADEMY_STUDENT_DATA_NOTICE': 'Synthetic data test notice.'}):
             upload_headers = {**student, 'Idempotency-Key': 'notes-upload-0001'}
             status, _, denied = self.call('PUT', f'{base}/materials/lecture.txt', notes, upload_headers)
             self.assertEqual((status, denied['error']['code']), (400, 'NOTES_RIGHTS_REQUIRED'))
@@ -295,6 +304,7 @@ class AccountApiTests(unittest.TestCase):
         base = f"/student/study-sets/{created['study_set_id']}"
         notes = b'DNA polymerase copies the leading strand continuously. Mismatch repair corrects base pairing errors.'
         with patch.dict('os.environ', {'CLIPCADEMY_STUDENT_GENERATION_ENABLED': 'true',
+                                       'CLIPCADEMY_STUDENT_GEMINI_PAID_SERVICE_CONFIRMED': 'true',
                                        'CLIPCADEMY_STUDENT_DATA_NOTICE': 'Synthetic data test notice.'}):
             self.call('PUT', f'{base}/materials/notes.txt', notes,
                       {**student, 'X-Notes-Rights-Confirmed': 'true', 'Idempotency-Key': 'outline-upload-0001'})
@@ -334,19 +344,26 @@ class AccountApiTests(unittest.TestCase):
 
         class Pipeline(test_courses.FakePipeline):
             def propose_outline(self, course, materials, topic_cap, splitting_instructions):
-                return {**fixtures.BREAKDOWN, 'course_id': course['course_id'], 'reason': ''}
+                import copy
+                breakdown = copy.deepcopy(fixtures.BREAKDOWN)
+                for objective in breakdown['objectives']:
+                    objective['rationale'] = 'This topic is supported by the uploaded course notes.'
+                    objective['source_refs'] = [excerpt['ref'] for excerpt in objective.get('source_excerpts', [])]
+                return {**breakdown, 'course_id': course['course_id'], 'reason': ''}
 
             def estimate_outline(self, materials, topic_count):
                 return {'max_clips': topic_count * 9, 'approx_seconds': 90, 'approx_usd': 0.4}
 
         worker = course_worker.Worker(self.course_store, Path(self.temp.name), pipeline=Pipeline(), autostart=False)
         self.app = __import__('courses').make_courses_app(self.course_store, Path(self.temp.name), 'legacy-secret',
-                                                          worker=worker, account_store=self.store)
+                                                          worker=worker, account_store=self.store,
+                                                          admin_token='student-report-admin')
         student = self.signed_in('play-set@virginia.edu', 'student')
         other = self.signed_in('not-owner@virginia.edu', 'student')
         _, _, created = self.call('POST', '/student/study-sets', {'title': 'Supply and demand'}, student)
         base = f"/student/study-sets/{created['study_set_id']}"
         notice = {'CLIPCADEMY_STUDENT_GENERATION_ENABLED': 'true',
+                  'CLIPCADEMY_STUDENT_GEMINI_PAID_SERVICE_CONFIRMED': 'true',
                   'CLIPCADEMY_STUDENT_DATA_NOTICE': 'Synthetic test materials only.'}
         with patch.dict('os.environ', notice):
             notes = b'When demand rises and supply stays the same, price rises. When supply rises, price falls.'
