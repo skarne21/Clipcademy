@@ -36,7 +36,7 @@ export function Layout() {
       </main>
       <footer className="footer">
         <div className="footer-inner">
-          <span>© {new Date().getFullYear()} ClipCademy · For the University of Virginia</span>
+          <span>© {new Date().getFullYear()} ClipCademy · For students and teachers at any school</span>
           <nav aria-label="Footer">
             <Link to="/feedback">Feedback</Link>
             <Link to="/premium">Premium</Link>

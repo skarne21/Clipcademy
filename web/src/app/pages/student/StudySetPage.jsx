@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useApi } from '../../auth.jsx'
 import { Alert, Button, Field, Modal, Spinner, useLoad } from '../../components/ui.jsx'
@@ -9,6 +9,8 @@ export function StudySetPage() {
   const navigate = useNavigate()
   const { data, error, loading, reload } = useLoad(() => api.studySet(setId), [api, setId])
   const [title, setTitle] = useState(null)
+  const [subject, setSubject] = useState(null)
+  const [examDate, setExamDate] = useState(null)
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
@@ -25,12 +27,23 @@ export function StudySetPage() {
   const [reportCategory, setReportCategory] = useState('incorrect')
   const [reportDescription, setReportDescription] = useState('')
   const [reporting, setReporting] = useState(false)
+  const trackedJobEvents = useRef(new Set())
   const closeReport = useCallback(() => setReportOpen(false), [])
   useEffect(() => { if (data?.job) setJob(data.job) }, [data?.job])
   useEffect(() => { if (data?.outline) setOutline(data.outline) }, [data?.outline])
   useEffect(() => {
     if (job?.status === 'outline_ready' && job.report?.outline) setOutline(job.report.outline)
   }, [job])
+  useEffect(() => {
+    if (!job) return
+    const name = job.status === 'outline_ready' ? 'outline_ready'
+      : job.status === 'ready' ? 'generation_ready' : job.status === 'failed' ? 'generation_failed' : null
+    const key = name && `${job.job_id}:${name}`
+    if (name && !trackedJobEvents.current.has(key)) {
+      trackedJobEvents.current.add(key)
+      api.trackStudyEvent(name, setId)
+    }
+  }, [api, job, setId])
   useEffect(() => {
     if (job?.status === 'failed') setGenerationKey(`generation-retry-${globalThis.crypto?.randomUUID?.() ?? Date.now()}`)
   }, [job?.job_id, job?.status])
@@ -47,10 +60,15 @@ export function StudySetPage() {
   }, [api, job?.job_id, job?.status, reload])
   if (loading && !data) return <div className="container page"><Spinner /></div>
   if (error) return <div className="container page"><Alert>{error.message}</Alert><Link to="/student">Back to student home</Link></div>
-  const saveTitle = async () => {
+  const saveDetails = async () => {
     setBusy(true)
     setMessage(null)
-    try { await api.updateStudySet(setId, { title: title ?? data.title }); setTitle(null); await reload() }
+    try {
+      await api.updateStudySet(setId, { title: title ?? data.title, subject: subject ?? data.subject ?? null,
+        exam_date: examDate ?? data.exam_date ?? null })
+      setTitle(null); setSubject(null); setExamDate(null)
+      await reload()
+    }
     catch (err) { setMessage(err.message) }
     finally { setBusy(false) }
   }
@@ -62,7 +80,7 @@ export function StudySetPage() {
   }
   const remove = async () => {
     setBusy(true)
-    try { await api.deleteStudySet(setId); navigate('/student') }
+    try { await api.deleteStudySet(setId); api.trackStudyEvent('study_set_deleted'); navigate('/student') }
     catch (err) { setMessage(err.message); setBusy(false) }
   }
   const upload = async (event) => {
@@ -73,6 +91,7 @@ export function StudySetPage() {
     try {
       const key = `upload-${globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-notes`}`
       await api.uploadStudyMaterial(setId, file, key)
+      api.trackStudyEvent('material_upload_completed', setId)
       setFile(null)
       await reload()
     } catch (err) { setMessage(err.message) }
@@ -102,6 +121,8 @@ export function StudySetPage() {
       const edited = await api.editStudyOutline(setId, { outline_id: outline.outline_id, topics: outline.topics })
       setOutline(edited)
       const result = await api.generateStudySet(setId, { outline_id: outline.outline_id }, generationKey)
+      api.trackStudyEvent('outline_accepted', setId)
+      api.trackStudyEvent('generation_started', setId)
       setJob(result)
       await reload()
     } catch (err) { setMessage(err.message) }
@@ -125,6 +146,7 @@ export function StudySetPage() {
     setMessage(null)
     try {
       await api.reportStudySet(setId, { category: reportCategory, description: reportDescription || null })
+      api.trackStudyEvent('content_issue_reported', setId)
       setReportOpen(false)
       setReportDescription('')
       await reload()
@@ -137,6 +159,7 @@ export function StudySetPage() {
       <p className="eyebrow">Private study set · {data.status}</p>
       <h1>{data.title}</h1>
       {data.subject && <p className="muted">{data.subject}</p>}
+      {data.exam_date && <p className="muted">Exam date: <time dateTime={data.exam_date}>{data.exam_date}</time></p>}
       {data.status === 'ready' && <Alert>AI-generated study material. Check important details against your course notes.</Alert>}
       {data.status === 'review_pending' && <Alert>This study set is temporarily unavailable while the team reviews a content report.</Alert>}
       {message && <Alert>{message}</Alert>}
@@ -145,8 +168,10 @@ export function StudySetPage() {
       <section className="card stack" aria-label="Study set details">
         <p>This set is private to your account.</p>
         <Field label="Study set title" value={title ?? data.title} onChange={(e) => setTitle(e.target.value)} maxLength={120} />
+        <Field label="Subject (optional)" value={subject ?? data.subject ?? ''} onChange={(e) => setSubject(e.target.value)} maxLength={80} />
+        <Field label="Exam date (optional)" type="date" value={examDate ?? data.exam_date ?? ''} onChange={(e) => setExamDate(e.target.value)} />
         <div className="row">
-          <Button onClick={saveTitle} disabled={busy || !(title ?? data.title).trim()}>Save title</Button>
+          <Button onClick={saveDetails} disabled={busy || !(title ?? data.title).trim()}>Save changes</Button>
           <Button variant="secondary" onClick={archive} disabled={busy}>{data.status === 'archived' ? 'Restore study set' : 'Archive study set'}</Button>
           <Button variant="danger" onClick={() => setConfirmDelete(true)} disabled={busy}>Delete study set</Button>
         </div>

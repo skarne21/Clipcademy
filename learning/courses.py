@@ -36,6 +36,12 @@ MAX_PDF_PAGES = 100
 MAX_PROVIDER_REQUEST_BYTES = 18 * 1024 * 1024
 MAX_JSON = 64 * 1024
 SUPPORTED = {'.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/markdown'}
+STUDENT_ANALYTICS_EVENTS = frozenset({
+    'study_set_create_started', 'study_set_created', 'material_upload_completed', 'outline_ready',
+    'outline_accepted', 'generation_started', 'generation_ready', 'generation_failed',
+    'first_question_answered', 'topic_completed', 'study_set_completed', 'return_session_started',
+    'content_issue_reported', 'study_set_deleted',
+})
 CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 COURSE_ID = re.compile(r'^[a-z][a-z0-9_]{1,39}$')
 MEDIA_NAME = re.compile(r'^[a-z0-9_.-]+\.(mp4|vtt)$')
@@ -162,6 +168,10 @@ class CourseStore:
                     report_id TEXT PRIMARY KEY, study_set_id TEXT NOT NULL, owner_user_id TEXT NOT NULL,
                     category TEXT NOT NULL, content_id TEXT, description TEXT, state TEXT NOT NULL DEFAULT 'pending',
                     created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS student_analytics_events (
+                    event_id TEXT PRIMARY KEY, owner_user_id TEXT NOT NULL, event_name TEXT NOT NULL,
+                    study_set_id TEXT, occurred_at TEXT NOT NULL, days_since_prior INTEGER
                 );
                 CREATE INDEX IF NOT EXISTS student_study_sets_owner
                     ON student_study_sets(owner_user_id, updated_at DESC);
@@ -680,6 +690,7 @@ class CourseStore:
             return self._delete_owned_data_rows(owner_id)
 
     def _delete_owned_data_rows(self, owner_id):
+        self.db.execute('DELETE FROM student_analytics_events WHERE owner_user_id=?', (owner_id,))
         self.db.execute('DELETE FROM student_content_reports WHERE owner_user_id=?', (owner_id,))
         self.db.execute('DELETE FROM student_outline_requests WHERE study_set_id IN '
                         '(SELECT study_set_id FROM student_study_sets WHERE owner_user_id=?)', (owner_id,))
@@ -755,6 +766,76 @@ class CourseStore:
             except OSError as error:
                 LOG.error('account_delete_media_cleanup_failed course=%s type=%s',
                           course_id, type(error).__name__)
+
+    def record_student_analytics_event(self, event_id, owner_user_id, event_name, study_set_id=None,
+                                      days_since_prior=None):
+        with self.lock, self.db:
+            if event_name == 'return_session_started':
+                last_study = self.db.execute(
+                    "SELECT MAX(occurred_at) FROM student_analytics_events WHERE owner_user_id=? "
+                    "AND event_name IN ('first_question_answered','topic_completed','study_set_completed')",
+                    (owner_user_id,)).fetchone()[0]
+                if last_study:
+                    prior = datetime.strptime(last_study, '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+                    days_since_prior = max(0, (datetime.now(timezone.utc) - prior).days)
+            cursor = self.db.execute('INSERT OR IGNORE INTO student_analytics_events '
+                                     '(event_id,owner_user_id,event_name,study_set_id,occurred_at,days_since_prior) '
+                                     'VALUES (?,?,?,?,?,?)',
+                                     (event_id, owner_user_id, event_name, study_set_id, now(), days_since_prior))
+            return bool(cursor.rowcount)
+
+    def student_analytics_summary(self):
+        return self.q('SELECT event_name,COUNT(*) AS count,COUNT(DISTINCT owner_user_id) AS users,'
+                      'MIN(occurred_at) AS first_seen,MAX(occurred_at) AS last_seen '
+                      'FROM student_analytics_events GROUP BY event_name ORDER BY event_name')
+
+    def student_analytics_retention(self):
+        rows = self.q("SELECT COUNT(DISTINCT CASE WHEN event_name='first_question_answered' "
+                       "THEN owner_user_id END) AS activated_users, "
+                       "COUNT(DISTINCT CASE WHEN event_name='return_session_started' "
+                       "AND days_since_prior BETWEEN 1 AND 7 THEN owner_user_id END) AS retained_7_day_users, "
+                       "COUNT(DISTINCT CASE WHEN event_name='return_session_started' "
+                       "AND days_since_prior BETWEEN 1 AND 30 THEN owner_user_id END) AS retained_30_day_users "
+                       'FROM student_analytics_events')
+        result = rows[0]
+        activated = result['activated_users']
+        result['retained_7_day_rate'] = round(result['retained_7_day_users'] / activated, 4) if activated else None
+        result['retained_30_day_rate'] = round(result['retained_30_day_users'] / activated, 4) if activated else None
+        return result
+
+    def student_generation_cost_summary(self):
+        rows = self.q('SELECT j.job_id,j.status,j.report FROM jobs j JOIN student_study_sets s ON s.course_id=j.course_id')
+        result = {'jobs': len(rows), 'ready_jobs': 0, 'failed_jobs': 0, 'estimated_provider_cost_usd': 0.0,
+                  'gemini_estimated_cost_usd': 0.0, 'tts_estimated_cost_usd': 0.0,
+                  'tts_provider_calls': 0, 'tts_provider_characters': 0, 'render_seconds': 0.0,
+                  'jobs_with_cost_estimate': 0}
+        for row in rows:
+            result['ready_jobs'] += row['status'] == 'done'
+            result['failed_jobs'] += row['status'] == 'failed'
+            try:
+                report = json.loads(row['report'] or '{}')
+            except (TypeError, ValueError):
+                report = {}
+            if not isinstance(report, dict):
+                report = {}
+            usage = report.get('provider_usage')
+            if not isinstance(usage, dict):
+                usage = {}
+            if isinstance(usage.get('estimated_provider_cost_usd'), (int, float)):
+                result['estimated_provider_cost_usd'] += usage['estimated_provider_cost_usd']
+                result['jobs_with_cost_estimate'] += 1
+            for key in ('gemini_estimated_cost_usd', 'tts_estimated_cost_usd'):
+                if isinstance(usage.get(key), (int, float)):
+                    result[key] += usage[key]
+            for key in ('tts_provider_calls', 'tts_provider_characters'):
+                if isinstance(usage.get(key), int):
+                    result[key] += usage[key]
+            if isinstance(report.get('render_seconds'), (int, float)):
+                result['render_seconds'] += report['render_seconds']
+        for key in ('estimated_provider_cost_usd', 'gemini_estimated_cost_usd',
+                    'tts_estimated_cost_usd', 'render_seconds'):
+            result[key] = round(result[key], 5 if key != 'render_seconds' else 3)
+        return result
 
     def add_feedback(self, rating, text, email=None, user_id=None):
         with self.lock, self.db:
@@ -1628,6 +1709,7 @@ def topics_view(path):
         breakdown = json.loads(Path(path).read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return []
+
     return [{'objective_id': o.get('objective_id'), 'label': o.get('label', ''),
              'excerpts_verified': bool(o.get('excerpts_verified')),
              'excerpts': [{'ref': e.get('ref'), 'text': e.get('text')} for e in o.get('source_excerpts') or []],
@@ -2571,6 +2653,11 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
         if parts == ['admin', 'student-content-reports'] and method == 'GET':
             require_admin(environ)
             return 200, {'reports': store.student_content_reports()}
+        if parts == ['admin', 'student-analytics'] and method == 'GET':
+            require_admin(environ)
+            return 200, {'events': store.student_analytics_summary(),
+                         'retention': store.student_analytics_retention(),
+                         'generation_costs': store.student_generation_cost_summary()}
         if len(parts) == 3 and parts[:2] == ['admin', 'student-content-reports'] and method == 'PATCH':
             require_admin(environ)
             action = read_json(environ).get('action')
@@ -2911,6 +2998,22 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
             _, user = account_session(environ, mutation=method in ('POST', 'PUT', 'PATCH', 'DELETE'))
             if user['role'] != 'student':
                 raise HttpError(403, 'role', 'student account required')
+            if parts == ['student', 'analytics'] and method == 'POST':
+                body = read_json(environ)
+                event_id = body.get('event_id')
+                event_name = body.get('event_name')
+                if not isinstance(event_id, str) or not re.fullmatch(
+                        r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}', event_id):
+                    raise HttpError(400, 'event_id', 'event ID must be a UUID', code='INVALID_ANALYTICS_EVENT')
+                if not isinstance(event_name, str) or event_name not in STUDENT_ANALYTICS_EVENTS:
+                    raise HttpError(400, 'event_name', 'event name is not allowed', code='INVALID_ANALYTICS_EVENT')
+                study_set_id = body.get('study_set_id')
+                if study_set_id is not None:
+                    if not isinstance(study_set_id, str) or not store.student_study_set(study_set_id, user['user_id']):
+                        raise HttpError(404, 'study_set_id', 'no such study set')
+                created = store.record_student_analytics_event(event_id, user['user_id'], event_name,
+                                                               study_set_id)
+                return (201 if created else 200), {'event_id': event_id, 'duplicate': not created}
             if parts == ['student', 'study-sets'] and method == 'GET':
                 sets = store.student_study_sets(user['user_id'])
                 for item in sets:

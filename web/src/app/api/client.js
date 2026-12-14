@@ -129,6 +129,8 @@ export function createApi(transport) {
   const post = (path, body = {}, opts) => request('POST', path, { body, ...opts })
   const patch = (path, body) => request('PATCH', path, { body })
   const del = (path, body) => request('DELETE', path, { body })
+  const analyticsId = () => globalThis.crypto?.randomUUID?.() ??
+    `00000000-0000-4000-8000-${Array.from({ length: 12 }, () => Math.floor(Math.random() * 16).toString(16)).join('')}`
 
   // ---------- accounts ----------
   const toursKey = (uid) => `clipcademy-tours-${uid}`
@@ -284,6 +286,9 @@ export function createApi(transport) {
       body: {}, extraHeaders: { 'Idempotency-Key': idempotencyKey },
     }),
     reportStudySet: (id, body) => post(`/student/study-sets/${enc(id)}/reports`, body),
+    trackStudyEvent(event_name, study_set_id = null) {
+      return post('/student/analytics', { event_id: analyticsId(), event_name, study_set_id }).catch(() => null)
+    },
     createClass: async ({ name }) => {
       const c = await post('/teacher/classes', { name })
       return { class: { class_id: c.class_id, name: c.name, role: 'teacher', join_code: c.join_code, unit_count: 0, student_count: 0 } }
@@ -443,6 +448,7 @@ export function createApi(transport) {
     },
     joinWaitlist: (body) => post('/waitlist', body),
     adminWaitlist: async () => ({ items: (await get('/waitlist/admin', { admin: true })).waitlist }),
+    adminStudentAnalytics: () => get('/admin/student-analytics', { admin: true }),
     testimonials: async () => {
       const t = await get('/testimonials')
       return { testimonials: t.testimonials.map(({ quote, name, role }) => ({ quote, name, role })), pilot_results: t.pilot_results ?? null }

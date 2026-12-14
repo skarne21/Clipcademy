@@ -8,7 +8,7 @@
 
 **GitHub issue:** [#159](https://github.com/skarne21/Clipcademy/issues/159)
 
-**Status:** Implemented locally; the full `learning` backend suite passes (341 tests) under Python 3.11.
+**Status:** Implemented locally; the full `learning` backend suite passes (346 tests) under Python 3.11.
 
 **User story**
 
@@ -30,7 +30,7 @@ As a student, I want to create and manage a private study set, so I can organize
 
 **GitHub issue:** [#160](https://github.com/skarne21/Clipcademy/issues/160)
 
-**Status:** Implemented locally; the full `learning` backend suite passes (341 tests). The feature remains disabled until an operator supplies an approved privacy notice, verifies the paid Gemini project, and enables the server flag.
+**Status:** Implemented locally; the full `learning` backend suite passes (346 tests). The feature remains disabled until an operator supplies an approved privacy notice, verifies the paid Gemini project, and enables the server flag.
 
 **User story**
 
@@ -49,7 +49,7 @@ As a student, I want to upload supported notes after seeing file limits, process
 
 **GitHub issue:** [#161](https://github.com/skarne21/Clipcademy/issues/161)
 
-**Status:** Implemented locally with an asynchronous outline job, bounded/editable topics, source fingerprint validation, and cost/quota estimate. The full `learning` backend suite passes (341 tests).
+**Status:** Implemented locally with an asynchronous outline job, bounded/editable topics, source fingerprint validation, and cost/quota estimate. The full `learning` backend suite passes (346 tests).
 
 **User story**
 
@@ -67,7 +67,7 @@ As a student, I want to inspect, remove, and rename topics extracted from my not
 
 **GitHub issue:** [#162](https://github.com/skarne21/Clipcademy/issues/162)
 
-**Status:** Implemented locally with idempotent generation/retry, safe job polling, validation, source references, and report/review pause flow. The full `learning` backend suite passes (341 tests).
+**Status:** Implemented locally with idempotent generation/retry, safe job polling, validation, source references, and report/review pause flow. The full `learning` backend suite passes (346 tests).
 
 **User story**
 
@@ -85,7 +85,7 @@ As a student, I want generation to continue safely in the background and resume 
 
 **GitHub issue:** [#163](https://github.com/skarne21/Clipcademy/issues/163)
 
-**Status:** Implemented locally using the private course/session/progress/player path; React tests pass and the full `learning` backend suite passes (341 tests).
+**Status:** Implemented locally using the private course/session/progress/player path; React tests pass and the full `learning` backend suite passes (346 tests).
 
 **User story**
 
@@ -134,7 +134,7 @@ As a student at any school, I want to create an account with my own email addres
 - Invalid email syntax, duplicate-account privacy, password security, and sign-in rate limits continue to work.
 - Tests cover non-UVA signup, verification, and sign-in.
 
-**Implementation status:** Generic email normalization is implemented in `learning/accounts.py`; focused tests pass and all 341 `learning` backend tests pass under Python 3.11.
+**Implementation status:** Generic email normalization is implemented in `learning/accounts.py`; focused tests pass and all 346 `learning` backend tests pass under Python 3.11.
 
 ## US-113 — Require age 18 or older at signup
 
@@ -155,7 +155,7 @@ As a student or teacher creating an account, I must enter an age of at least 18,
 
 **Important provider note:** This signup gate excludes people who report an age under 18. It does not, by itself, establish that the app is not likely to be accessed by under-18s under Gemini's client-level terms.
 
-**Implementation status:** Implemented in the signup UI, account API/store, and mock API. Focused and full test suites pass: 172 React tests, 344 `learning` backend tests, and the production web build.
+**Implementation status:** Implemented in the signup UI, account API/store, and mock API. Focused and full test suites pass: 175 React tests, 346 `learning` backend tests, and the production web build.
 
 ## US-114 — Complete required profile fields on next sign-in
 
@@ -176,3 +176,22 @@ As an existing user with missing required profile fields, I want to complete the
 - Cover the legacy account lifecycle, age rejection, and backend access guard with tests.
 
 **Implementation status:** Implemented locally. The profile-completion flow passes the React regression and account API tests. See `planning/TDD_LOG.md` under US-114.
+
+## US-115 — Finish the Phase 1 student acquisition and return loop
+
+**GitHub issue:** Pending creation; the connected GitHub app currently lacks issue-write permission.
+
+**User story**
+
+As a student at any school, I want to create a study set with my exam date, find what to study next, and have my learning progress measured without exposing my notes, so I can use ClipCademy independently and the team can improve the product safely.
+
+**Acceptance criteria**
+
+- The public landing page leads with direct-to-student study sets, offers a sample, and does not position the service as UVA-only.
+- Students can add and edit an optional exam date on a set.
+- The dashboard prioritizes a continue/review action for an in-progress ready set.
+- Student funnel analytics are allowlisted, idempotent, owner-derived, free of note contents, aggregated for operators, and removed on account deletion.
+- Question, topic, generation, upload, report, and return-session milestones are recorded without sending names or note text.
+- The player has an obvious route back to its topic list.
+
+**Implementation status:** Implemented locally; 175 React tests, 346 `learning` backend tests, and the production web build pass. GitHub issue write access remains blocked.

@@ -1,5 +1,5 @@
 // US-69: a student's classes, and joining one with a code.
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useApi } from '../../auth.jsx'
 import { Alert, Button, EmptyState, Field, Modal, Spinner, useLoad, useToast } from '../../components/ui.jsx'
@@ -50,17 +50,27 @@ export function StudentDashboard() {
   const [creating, setCreating] = useState(false)
   const [title, setTitle] = useState('')
   const [subject, setSubject] = useState('')
+  const [examDate, setExamDate] = useState('')
   const [createError, setCreateError] = useState(null)
   const [saving, setSaving] = useState(false)
   const closeCreate = useCallback(() => setCreating(false), [])
+  useEffect(() => {
+    api.trackStudyEvent('return_session_started')
+  }, [api])
+  const prioritySet = useMemo(() => (sets.data?.study_sets ?? [])
+    .filter((set) => set.status === 'ready')
+    .sort((a, b) => (b.progress?.objectives_need_review ?? 0) - (a.progress?.objectives_need_review ?? 0))
+    .find((set) => set.progress?.started), [sets.data])
   const create = async (e) => {
     e.preventDefault()
     setSaving(true)
     setCreateError(null)
     try {
-      await api.createStudySet({ title, subject: subject || null })
+      const created = await api.createStudySet({ title, subject: subject || null, exam_date: examDate || null })
+      api.trackStudyEvent('study_set_created', created.study_set_id)
       setTitle('')
       setSubject('')
+      setExamDate('')
       setCreating(false)
       await sets.reload()
     } catch (err) {
@@ -81,8 +91,20 @@ export function StudentDashboard() {
       <section className="stack" aria-label="My study sets" style={{ marginBottom: 32 }}>
         <div className="page-head">
           <div><p className="eyebrow">Private to you</p><h2>My study sets</h2></div>
-          <Button onClick={() => setCreating(true)}>Make a study set</Button>
+          <Button onClick={() => { setCreating(true); api.trackStudyEvent('study_set_create_started') }}>Make a study set</Button>
         </div>
+        {prioritySet && <div className="card" aria-label="Continue studying">
+          <p className="eyebrow">Continue studying</p>
+          <h3 className="card-title">{prioritySet.title}</h3>
+          <p className="muted">{prioritySet.progress.objectives_need_review > 0
+            ? `${prioritySet.progress.objectives_need_review} topics need review.`
+            : `${prioritySet.progress.objectives_complete} of ${prioritySet.progress.objectives_total} topics completed.`}</p>
+          <Link className="btn btn-primary" to={`/student/units/${prioritySet.study_set_id}`}>
+            {prioritySet.progress.objectives_need_review > 0
+              ? `Review ${prioritySet.progress.objectives_need_review} topics in ${prioritySet.title}`
+              : `Continue studying ${prioritySet.title}`}
+          </Link>
+        </div>}
         {sets.loading && !sets.data ? <Spinner label="Loading study sets…" /> : sets.error ? <Alert>{sets.error.message}</Alert>
           : sets.data.study_sets.length === 0 ? <EmptyState title="No study sets yet">Turn your notes into a short review and practice what you remember.</EmptyState>
             : <ul className="grid" style={{ listStyle: 'none', padding: 0, margin: 0 }}>
@@ -121,6 +143,7 @@ export function StudentDashboard() {
         <form className="stack" onSubmit={create} noValidate>
           <Field label="Study set title" hint="Name the material you want to review." value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} required />
           <Field label="Subject (optional)" value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={80} />
+          <Field label="Exam date (optional)" type="date" value={examDate} onChange={(e) => setExamDate(e.target.value)} />
           {createError && <Alert>{createError}</Alert>}
           <p className="muted small">Your study set is private to your account. Notes and generation options come next.</p>
           <div className="modal-foot">

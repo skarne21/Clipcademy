@@ -125,7 +125,7 @@ function Topic({ obj, oi, ctx }) {
   const p = progress[obj.objective_id] ?? { revision: 0, remediation_state: {} }
   const u = ui[obj.objective_id] ?? {}
   const step = u.step ?? (finished(p) ? 'summary' : 'question')
-  const back = <button type="button" className="btn-link small" onClick={() => ctx.openTopic(null)}>← Topics</button>
+  const back = <button type="button" className="btn btn-secondary btn-sm" onClick={() => ctx.openTopic(null)}>← Back to topics</button>
   const go = (changes) => ctx.setUi(obj.objective_id, { version: ctx.unit.version, revision: p.revision, ...changes })
   const screens = { question: Question, clips: LessonClips, feedback: Feedback, followup: Followup, summary: Summary }
   const Screen = screens[step] ?? Question
@@ -147,11 +147,23 @@ function Question({ obj, p, u, go, ctx }) {
     setBusy(true)
     setProblem(null)
     try {
+      const firstAnswer = ctx.unit.class_id == null &&
+        !Object.values(ctx.progress).some((state) => (state?.revision ?? 0) > 0)
       const result = await ctx.api.sendAttempt(ctx.unit.unit_id, {
         attempt_id: attemptId, objective_id: obj.objective_id, question_id: q.question_id, selected_choice_id: draft.picked,
         confidence: draft.confidence, version: ctx.unit.version, version_id: ctx.unit.version_id,
         expected_revision: p.revision ?? 0, remediation_state: p.remediation_state ?? {} })
       ctx.setProgress((all) => ({ ...all, [obj.objective_id]: { revision: result.revision, remediation_state: result.remediation_state } }))
+      if (ctx.unit.class_id == null) {
+        if (firstAnswer) ctx.api.trackStudyEvent('first_question_answered', ctx.unit.unit_id)
+        if (result.action === 'complete') {
+          ctx.api.trackStudyEvent('topic_completed', ctx.unit.unit_id)
+          if (ctx.unit.objectives.every((objective) => objective.objective_id === obj.objective_id ||
+              finished(ctx.progress[objective.objective_id]))) {
+            ctx.api.trackStudyEvent('study_set_completed', ctx.unit.unit_id)
+          }
+        }
+      }
       const chosen = q.choices.find((c) => c.choice_id === draft.picked)
       go({ step: 'feedback', revision: result.revision, draft: null, last_result: { ...result, answer: `${chosen.choice_id}. ${chosen.text}` } })
     } catch (err) {

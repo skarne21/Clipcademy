@@ -34,7 +34,8 @@ function AdminLists({ onDenied }) {
   const [rating, setRating] = useState('')
   const feedback = useLoad(() => api.adminFeedback({ rating }), [api, rating])
   const waitlist = useLoad(() => api.adminWaitlist(), [api])
-  const denied = [401, 403].includes(feedback.error?.status) || [401, 403].includes(waitlist.error?.status)
+  const studentAnalytics = useLoad(() => api.adminStudentAnalytics(), [api])
+  const denied = [feedback, waitlist, studentAnalytics].some((result) => [401, 403].includes(result.error?.status))
   useEffect(() => { if (denied) onDenied() }, [denied, onDenied])
   if (denied) return null
   return (
@@ -76,6 +77,27 @@ function AdminLists({ onDenied }) {
                 </table>
               </div>
             )}
+        </Card>
+        <Card title="Student study metrics">
+          {studentAnalytics.error ? <Alert>{studentAnalytics.error.message}</Alert> : !studentAnalytics.data ? <Spinner /> : <>
+            <div className="row">
+              <p>Activated students: <strong>{studentAnalytics.data.retention.activated_users}</strong></p>
+              <p>Returned in 7 days: <strong>{studentAnalytics.data.retention.retained_7_day_users}</strong></p>
+              <p>Returned in 30 days: <strong>{studentAnalytics.data.retention.retained_30_day_users}</strong></p>
+              <p>Estimated generation cost: <strong>${studentAnalytics.data.generation_costs.estimated_provider_cost_usd.toFixed(2)}</strong></p>
+            </div>
+            {studentAnalytics.data.events.length === 0 ? <EmptyState title="No student study events yet" /> : (
+              <div className="table-wrap">
+                <table>
+                  <caption className="visually-hidden">Student study metrics</caption>
+                  <thead><tr><th scope="col">Event</th><th scope="col">Count</th><th scope="col">Students</th></tr></thead>
+                  <tbody>{studentAnalytics.data.events.map((event) => <tr key={event.event_name}>
+                    <td>{event.event_name}</td><td>{event.count}</td><td>{event.users}</td>
+                  </tr>)}</tbody>
+                </table>
+              </div>
+            )}
+          </>}
         </Card>
       </div>
     </div>

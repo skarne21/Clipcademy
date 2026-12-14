@@ -5,6 +5,7 @@ from unittest.mock import patch
 import io
 import json
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 from pathlib import Path
 from wsgiref.util import setup_testing_defaults
@@ -246,6 +247,59 @@ class AccountApiTests(unittest.TestCase):
         status, _, body = self.call('DELETE', f'/student/study-sets/{study_set_id}', headers=student)
         self.assertEqual((status, body), (200, {'deleted': True}))
         self.assertEqual(self.call('GET', '/student/study-sets', headers=student)[2]['study_sets'], [])
+
+    def test_student_analytics_accepts_allowlisted_events_without_note_content(self):
+        student = self.signed_in('analytics@example.edu', 'student')
+        _, _, created = self.call('POST', '/student/study-sets', {'title': 'Private set title'}, student)
+        event = {'event_id': '0fcb279e-8a69-4a19-aee8-cdeed421c120',
+                 'event_name': 'study_set_created', 'study_set_id': created['study_set_id']}
+        status, _, result = self.call('POST', '/student/analytics', event, student)
+        self.assertEqual((status, result['duplicate']), (201, False))
+        status, _, duplicate = self.call('POST', '/student/analytics', event, student)
+        self.assertEqual((status, duplicate['duplicate']), (200, True))
+        user_id = self.store.user_by_email('analytics@example.edu')['user_id']
+        study_event_id = '4d73ba68-cfef-4cd3-8b32-a4f5f5ceac17'
+        self.course_store.record_student_analytics_event(study_event_id, user_id, 'first_question_answered',
+                                                         created['study_set_id'])
+        prior = (datetime.now(timezone.utc) - timedelta(days=3)).strftime('%Y-%m-%dT%H:%M:%SZ')
+        self.course_store.x('UPDATE student_analytics_events SET occurred_at=? WHERE event_id=?',
+                            (prior, study_event_id))
+        returned = {'event_id': 'a2e482e6-731d-4df0-94f4-292c565834b8',
+                    'event_name': 'return_session_started'}
+        self.call('POST', '/student/analytics', returned, student)
+        return_interval = self.course_store.q('SELECT days_since_prior FROM student_analytics_events WHERE event_id=?',
+                                              (returned['event_id'],))[0]['days_since_prior']
+        self.assertEqual(return_interval, 3)
+        status, _, rejected = self.call('POST', '/student/analytics',
+                                        {**event, 'event_id': 'a2e482e6-731d-4df0-94f4-292c565834b8',
+                                         'event_name': 'private_note_text'}, student)
+        self.assertEqual((status, rejected['error']['code']), (400, 'INVALID_ANALYTICS_EVENT'))
+        self.app = __import__('courses').make_courses_app(self.course_store, Path(self.temp.name), 'legacy-secret',
+                                                         account_store=self.store, allow_legacy_bearer=True,
+                                                         admin_token='student-report-admin')
+        status, _, events = self.call('GET', '/admin/student-analytics',
+                                      headers={'X-Admin-Token': 'student-report-admin'})
+        created_event = next(row for row in events['events'] if row['event_name'] == 'study_set_created')
+        self.assertEqual((status, created_event['count'], events['retention']['activated_users'],
+                          events['retention']['retained_7_day_users']), (200, 1, 1, 1))
+        course = self.course_store.student_study_course(created['study_set_id'], user_id)
+        self.course_store.x('INSERT INTO jobs (job_id,course_id,status,report,created_at,finished_at) '
+                            'VALUES (?,?,?,?,?,?)', ('analytics-cost-job', course['course_id'], 'done',
+                             json.dumps({'render_seconds': 12.5, 'provider_usage': {
+                                 'estimated_provider_cost_usd': 0.42, 'gemini_estimated_cost_usd': 0.3,
+                                 'tts_estimated_cost_usd': 0.12, 'tts_provider_calls': 3,
+                                 'tts_provider_characters': 900}}), prior, prior))
+        _, _, events = self.call('GET', '/admin/student-analytics',
+                                 headers={'X-Admin-Token': 'student-report-admin'})
+        self.assertEqual(events['generation_costs'], {'jobs': 1, 'ready_jobs': 1, 'failed_jobs': 0,
+                         'estimated_provider_cost_usd': 0.42, 'gemini_estimated_cost_usd': 0.3,
+                         'tts_estimated_cost_usd': 0.12, 'tts_provider_calls': 3,
+                         'tts_provider_characters': 900, 'render_seconds': 12.5, 'jobs_with_cost_estimate': 1})
+        self.assertEqual(self.call('DELETE', '/accounts/me', headers=student)[0], 200)
+        _, _, after_deletion = self.call('GET', '/admin/student-analytics',
+                                         headers={'X-Admin-Token': 'student-report-admin'})
+        self.assertEqual(after_deletion['events'], [])
+        self.assertEqual(after_deletion['generation_costs']['jobs'], 0)
 
     def test_student_study_sets_are_owner_scoped_and_require_student_role_and_csrf(self):
         alice = self.signed_in('alice@virginia.edu', 'student')

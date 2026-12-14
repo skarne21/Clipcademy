@@ -6,16 +6,16 @@ export function Landing() {
   return (
     <>
       <section className="container hero">
-        <p className="eyebrow">For UVA teachers and students</p>
-        <h1>Turn your class notes into clips students actually watch.</h1>
+        <p className="eyebrow">For students and teachers at any school</p>
+        <h1>Turn your notes into a short review and practice what you remember.</h1>
         <p className="lede">
-          Upload your notes. ClipCademy proposes the topics, makes short narrated clips with questions, and waits for
-          your review before any student sees them.
+          Make a private study set from your own notes, or learn from materials your teacher shares with your class.
+          Review short lessons, answer questions from memory, and pick up where you left off.
         </p>
         <div className="row">
-          <Link to="/signup" className="btn btn-primary">Get started</Link>
-          <Link to="/signin" className="btn btn-secondary">Sign in</Link>
-          <Link to="/tour/teacher" className="btn btn-ghost">Take the tour</Link>
+          <Link to="/signup" className="btn btn-primary">Make a study set</Link>
+          <Link to="/tour/student" className="btn btn-secondary">Try a sample</Link>
+          <Link to="/tour/teacher" className="btn btn-ghost">Teacher tour</Link>
         </div>
         <div className="hero-media" aria-label="A sample clip and question">
           <video src="/walkthrough/polymerase-3prime.mp4" muted loop autoPlay playsInline aria-hidden="true" />
@@ -33,10 +33,10 @@ export function Landing() {
         <div className="container">
           <h2>How it works</h2>
           <ol className="steps" style={{ listStyle: 'none', padding: 0 }}>
-            <li className="step"><h3>Upload notes</h3><p className="muted">PDFs or text, up to two files per unit. Set how many topics you want and how to split them.</p></li>
-            <li className="step"><h3>Approve the outline</h3><p className="muted">See the proposed topics first. Nothing is generated until you accept them.</p></li>
-            <li className="step"><h3>Review every clip</h3><p className="muted">Pick a style and character per topic, check the clips and questions, then publish.</p></li>
-            <li className="step"><h3>Students practise</h3><p className="muted">They answer from memory first. A wrong answer gets a follow-up clip and a fresh question.</p></li>
+            <li className="step"><h3>Bring your notes</h3><p className="muted">Create a private study set from supported notes, or join a teacher’s class.</p></li>
+            <li className="step"><h3>Choose what to study</h3><p className="muted">Review the proposed topics before lessons are generated.</p></li>
+            <li className="step"><h3>Check what you remember</h3><p className="muted">Answer questions from memory first, then use a short explanation when you need help.</p></li>
+            <li className="step"><h3>Pick up where you left off</h3><p className="muted">Your private sets and progress stay with your account across devices.</p></li>
           </ol>
         </div>
       </section>
@@ -44,16 +44,16 @@ export function Landing() {
       <section className="section">
         <div className="container grid">
           <div>
-            <h2>One code per class</h2>
-            <p className="muted">Students join once. Each new upload becomes a unit in the same class, so you never send another code.</p>
+            <h2>Study on your own</h2>
+            <p className="muted">Make a private study set directly from your notes without waiting for a teacher to create a class.</p>
           </div>
           <div>
             <h2>Progress on any device</h2>
             <p className="muted">Students can sign in with a verified email from any school, so their answers follow them from laptop to phone.</p>
           </div>
           <div>
-            <h2>You stay in control</h2>
-            <p className="muted">Drafts stay private until you approve them. Edits reach students without losing their progress.</p>
+            <h2>Learn with your class</h2>
+            <p className="muted">Join a teacher’s class when you have a code, and keep its work alongside your own private study sets.</p>
           </div>
         </div>
       </section>
@@ -63,12 +63,12 @@ export function Landing() {
       <section className="section">
         <div className="container row-between">
           <div>
-            <h2>Ready to try it with your class?</h2>
-            <p className="muted">Free for UVA teachers. Premium characters and styles are coming soon.</p>
+            <h2>Ready to make your first study set?</h2>
+            <p className="muted">Create an account with a verified email from any school.</p>
           </div>
           <div className="row">
-            <Link to="/signup" className="btn btn-primary">Create your account</Link>
-            <Link to="/premium" className="btn btn-secondary">See Premium</Link>
+            <Link to="/signup" className="btn btn-primary">Make a study set</Link>
+            <Link to="/tour/student" className="btn btn-secondary">Try a sample</Link>
           </div>
         </div>
       </section>

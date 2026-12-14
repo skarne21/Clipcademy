@@ -6,6 +6,16 @@ import { seededServer, setup } from './helpers.jsx'
 
 const empty = () => createMockServer({ persist: false, latency: 0 })
 
+describe('cross-school student landing page', () => {
+  it('leads with private student study sets and makes the sample easy to try', async () => {
+    setup({ path: '/', server: empty() })
+    expect(await screen.findByText('For students and teachers at any school')).toBeInTheDocument()
+    expect(screen.getAllByRole('link', { name: 'Make a study set' }).every((link) => link.getAttribute('href') === '/signup')).toBe(true)
+    expect(screen.getAllByRole('link', { name: 'Try a sample' }).every((link) => link.getAttribute('href') === '/tour/student')).toBe(true)
+    expect(screen.queryByText(/For UVA/)).not.toBeInTheDocument()
+  })
+})
+
 describe('feedback (US-80)', () => {
   it('lets anyone send a rating, a comment and an optional email', async () => {
     const server = empty()
@@ -37,6 +47,8 @@ describe('admin (US-79, US-80)', () => {
       { feedback_id: 'f1', rating: 2, text: '<b>bold?</b>', email: null, page: '/teacher', created_at: '2026-12-01T10:00:00Z' },
       { feedback_id: 'f2', rating: 5, text: 'Love it', email: 'a@virginia.edu', page: null, created_at: '2026-12-01T11:00:00Z' })
     server.state.waitlist.push({ email: 'w@virginia.edu', role: 'teacher', school: 'Engineering', created_at: '2026-12-01T12:00:00Z' })
+    server.state.analyticsEvents.push({ event_id: 'sample-event', owner_user_id: 'pseudonymous-user',
+      event_name: 'first_question_answered', study_set_id: 'opaque-set-id', occurred_at: '2026-12-01T12:30:00Z' })
     const { user } = setup({ path: '/admin', server, signIn: teacher.user_id })
     // Admin lists use the server's admin token (CLIPCADEMY_ADMIN_TOKEN), not an account flag.
     await user.type(await screen.findByLabelText('Admin token'), 'admin-token')
@@ -49,6 +61,9 @@ describe('admin (US-79, US-80)', () => {
     expect(within(screen.getByRole('table', { name: 'Feedback' })).queryByText('<b>bold?</b>')).not.toBeInTheDocument()
     const waitlist = screen.getByRole('table', { name: 'Waitlist' })
     expect(within(waitlist).getByText('w@virginia.edu')).toBeInTheDocument()
+    const metrics = await screen.findByRole('table', { name: 'Student study metrics' })
+    expect(within(metrics).getByText('first_question_answered')).toBeInTheDocument()
+    expect(within(metrics).getAllByText('1')).toHaveLength(2)
   })
 
   it('keeps out anyone without the admin token', async () => {
@@ -101,7 +116,7 @@ describe('testimonials (US-82)', () => {
     server.state.testimonials.push({ quote: 'Unapproved', name: 'X', role: 'Student', permission_date: null })
     setup({ path: '/', server })
     await screen.findByRole('heading', { level: 1 })
-    await screen.findByRole('heading', { name: 'Ready to try it with your class?' })
+    await screen.findByRole('heading', { name: 'Ready to make your first study set?' })
     expect(screen.queryByRole('region', { name: 'What people say' })).not.toBeInTheDocument()
     expect(screen.queryByText('Unapproved')).not.toBeInTheDocument()
   })

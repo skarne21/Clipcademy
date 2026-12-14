@@ -31,7 +31,10 @@ const uuid = () => (globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.r
 function emptyState() {
   return { seq: 1, users: [], session: null, trusted: [], tokens: [], codes: [], classes: [], members: [], units: [], studySets: [],
     sessions: {}, progress: {}, updates: {}, views: {}, attempts: {}, feedback: [], waitlist: [], testimonials: [],
-    pilot_results: null, paidCalls: 0 }
+    pilot_results: null, paidCalls: 0, analyticsEvents: [],
+    generationCosts: { jobs: 0, ready_jobs: 0, failed_jobs: 0, estimated_provider_cost_usd: 0,
+      gemini_estimated_cost_usd: 0, tts_estimated_cost_usd: 0, tts_provider_calls: 0,
+      tts_provider_characters: 0, render_seconds: 0, jobs_with_cost_estimate: 0 } }
 }
 
 export function createMockServer({ persist = false, latency = 0, autoFinish = false, adminToken = 'admin-token', outlineSupports = 4,
@@ -337,6 +340,7 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
     state.users = state.users.filter((x) => x !== u)
     state.members = state.members.filter((m) => m.user_id !== u.user_id)
     for (const key of Object.keys(state.progress)) if (key.startsWith(`${u.user_id}:`)) delete state.progress[key]
+    state.analyticsEvents = state.analyticsEvents.filter((event) => event.owner_user_id !== u.user_id)
     state.session = null
     return [200, { deleted: true }]
   })
@@ -533,6 +537,29 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
   on('GET', '/student/study-sets', () => {
     const u = student()
     return [200, { study_sets: state.studySets.filter((item) => item.owner_user_id === u.user_id).sort((a, b) => b.updated_at.localeCompare(a.updated_at)) }]
+  })
+  on('POST', '/student/analytics', ({ body }) => {
+    const u = student()
+    const allowed = new Set(['study_set_create_started', 'study_set_created', 'material_upload_completed', 'outline_ready',
+      'outline_accepted', 'generation_started', 'generation_ready', 'generation_failed', 'first_question_answered',
+      'topic_completed', 'study_set_completed', 'return_session_started', 'content_issue_reported', 'study_set_deleted'])
+    if (typeof body.event_name !== 'string' || !allowed.has(body.event_name)) fail(400, 'event_name', 'event name is not allowed', 'INVALID_ANALYTICS_EVENT')
+    if (typeof body.event_id !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.event_id)) {
+      fail(400, 'event_id', 'event ID must be a UUID', 'INVALID_ANALYTICS_EVENT')
+    }
+    if (body.study_set_id && !state.studySets.some((set) => set.study_set_id === body.study_set_id && set.owner_user_id === u.user_id)) {
+      fail(404, 'study_set_id', 'no such study set')
+    }
+    const duplicate = state.analyticsEvents.some((event) => event.event_id === body.event_id)
+    const lastStudy = state.analyticsEvents.filter((event) => event.owner_user_id === u.user_id &&
+      ['first_question_answered', 'topic_completed', 'study_set_completed'].includes(event.event_name))
+      .sort((a, b) => b.occurred_at.localeCompare(a.occurred_at))[0]
+    const days_since_prior = body.event_name === 'return_session_started' && lastStudy
+      ? Math.max(0, Math.floor((Date.now() - Date.parse(lastStudy.occurred_at)) / 86400000)) : null
+    if (!duplicate) state.analyticsEvents.push({ event_id: body.event_id, owner_user_id: u.user_id,
+      event_name: body.event_name, study_set_id: body.study_set_id ?? null, days_since_prior,
+      occurred_at: now() })
+    return [duplicate ? 200 : 201, { event_id: body.event_id, duplicate }]
   })
   on('POST', '/student/study-sets', ({ body }) => {
     const u = student()
@@ -765,6 +792,25 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
     return [201, { accepted: true }]
   })
   on('GET', '/waitlist/admin', ({ headers }) => { requireAdmin(headers); return [200, { waitlist: clone(state.waitlist) }] })
+  on('GET', '/admin/student-analytics', ({ headers }) => {
+    requireAdmin(headers)
+    const events = new Map()
+    for (const item of state.analyticsEvents) {
+      const row = events.get(item.event_name) ?? { event_name: item.event_name, count: 0, users: new Set() }
+      row.count += 1
+      row.users.add(item.owner_user_id)
+      events.set(item.event_name, row)
+    }
+    const summary = [...events.values()].map(({ users, ...row }) => ({ ...row, users: users.size }))
+    const activated = new Set(state.analyticsEvents.filter((item) => item.event_name === 'first_question_answered').map((item) => item.owner_user_id)).size
+    const retained = (days) => new Set(state.analyticsEvents.filter((item) => item.event_name === 'return_session_started' &&
+      item.days_since_prior >= 1 && item.days_since_prior <= days).map((item) => item.owner_user_id)).size
+    const retained7 = retained(7)
+    const retained30 = retained(30)
+    return [200, { events: summary, retention: { activated_users: activated, retained_7_day_users: retained7,
+      retained_30_day_users: retained30, retained_7_day_rate: activated ? retained7 / activated : null,
+      retained_30_day_rate: activated ? retained30 / activated : null }, generation_costs: clone(state.generationCosts) }]
+  })
   on('GET', '/testimonials', () => [200, {
     testimonials: state.testimonials.filter((t) => t.permission_date && t.published !== false)
       .map(({ name, role, quote, permission_date }, i) => ({ testimonial_id: i + 1, name, role, quote, permission_date })),

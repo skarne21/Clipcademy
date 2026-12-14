@@ -133,7 +133,8 @@ describe('student tour', () => {
     expect(screen.getByRole('heading', { name: 'Reviews come back when they’re due' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Finish' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Your classes' })).toBeInTheDocument()
-    expect(calls.slice(before)).toEqual(['POST /accounts/me/tours', 'GET /classes', 'GET /student/study-sets'])
+    expect(calls.slice(before)).toEqual(['POST /accounts/me/tours', 'GET /classes', 'GET /student/study-sets',
+      'POST /student/analytics'])
     expect(seen(student)).toEqual(['student'])
   })
 
@@ -157,7 +158,7 @@ describe('replay', () => {
 
   it('works for signed-out visitors from the landing page', async () => {
     const { user } = setup({ path: '/' })
-    await user.click(await screen.findByRole('link', { name: 'Take the tour' }))
+    await user.click(await screen.findByRole('link', { name: 'Teacher tour' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Teacher walkthrough' })).toBeInTheDocument()
   })
 })

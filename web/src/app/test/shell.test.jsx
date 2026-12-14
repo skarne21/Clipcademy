@@ -8,7 +8,7 @@ import { seededServer, setup } from './helpers.jsx'
 describe('app shell', () => {
   it('shows the landing page to signed-out visitors, with sign-up and sign-in', async () => {
     setup({ path: '/' })
-    expect(await screen.findByRole('heading', { level: 1, name: /class notes/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: /Turn your notes into a short review/i })).toBeInTheDocument()
     expect(screen.getAllByRole('link', { name: 'Get started' })[0]).toHaveAttribute('href', '/signup')
     expect(screen.getAllByRole('link', { name: 'Sign in' })[0]).toHaveAttribute('href', '/signin')
   })
@@ -57,7 +57,7 @@ describe('app shell', () => {
     const { server, teacher } = seededServer()
     const { user } = setup({ path: '/teacher', server, signIn: teacher.user_id })
     await user.click(await screen.findByRole('button', { name: 'Sign out' }))
-    expect(await screen.findByRole('heading', { level: 1, name: /class notes/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: /Turn your notes into a short review/i })).toBeInTheDocument()
     expect(server.state.session).toBeNull()
   })
 })

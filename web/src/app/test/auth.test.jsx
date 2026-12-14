@@ -244,7 +244,7 @@ describe('account (US-66)', () => {
     await user.clear(within(dialog).getByLabelText('Your email'))
     await user.type(within(dialog).getByLabelText('Your email'), 'teach@virginia.edu')
     await user.click(within(dialog).getByRole('button', { name: 'Delete account' }))
-    expect(await screen.findByRole('heading', { level: 1, name: /class notes/i })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { level: 1, name: /Turn your notes into a short review/i })).toBeInTheDocument()
     expect(s.state.users.find((u) => u.user_id === teacher.user_id)).toBeUndefined()
   })
 })

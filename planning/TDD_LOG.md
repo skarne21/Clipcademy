@@ -528,6 +528,19 @@ The self-attested 18+ gate blocks accounts that report a lower age; it is not id
 
 The feature is implemented on `codex/fix-audited-gaps`. GitHub issue creation remains pending because the connected GitHub integration returned HTTP 403 and the local `gh` token is invalid. The issue draft and acceptance criteria are in `planning/github_issues/student_self_study_issue_drafts.md`.
 
+## Phase 1 student experience completion (US-115)
+
+| Step | Red | Green | What the tests caught |
+|---|---|---|---|
+| Cross-school acquisition | Landing-page regression first failed because the site still promoted UVA teacher/class use and did not offer the student sample CTA | Updated landing page and footer pass the cross-school/student-first copy test | Public positioning now matches verified-email signup across schools |
+| Exam planning and return flow | Study-set test first failed because the creation form had no exam-date field; dashboard test failed because it had no review-priority action | React study-set test passes for create/edit exam dates and the review CTA | Existing backend exam-date support is now reachable from student UI |
+| Student funnel analytics | Backend regression first failed because `/student/analytics` had no endpoint | Account API test passes for allowlisting, deduplication, aggregate summary, retention interval, and account-deletion cleanup | Events contain only fixed event names, pseudonymous account IDs, optional owned set IDs, and time metadata |
+| UI event wiring and operator view | React regression first failed because dashboard and study-set milestones were not tracked | Focused student self-study and landing tests pass; admin metrics are exposed through the token-protected page | Capture create, upload, outline, generation, return, and report milestones without note text; show aggregate activation, return, job, and estimated-cost totals |
+
+Event coverage also includes successful first answers and topic/set completion in the player. The event summary is available to operators at `GET /admin/student-analytics`; no browser analytics SDK or raw-note event fields were added.
+
+Final verification on this branch: 175 React tests pass, all 346 `learning` backend tests pass under Python 3.11, `npm run build` succeeds, and `git diff --check` is clean.
+
 ## Commercial multi-school student access (US-112)
 
 The product owner confirmed ClipCademy is commercial, not research, prefers Gemini, and wants students from schools beyond UVA to register directly.
