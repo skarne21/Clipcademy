@@ -1,8 +1,8 @@
 # Student self-study: GitHub issue drafts
 
-**Status:** Filed in GitHub as [#159](https://github.com/skarne21/Clipcademy/issues/159)–[#164](https://github.com/skarne21/Clipcademy/issues/164).
+**Status:** Filed in GitHub as [#159](https://github.com/skarne21/Clipcademy/issues/159)–[#165](https://github.com/skarne21/Clipcademy/issues/165).
 **Spec:** `planning/STUDENT_SELF_STUDY_SPEC.md`
-**Release constraint:** No real-student invitations until the named owner completes and approves `planning/PILOT_PRIVACY_GATE.md`.
+**Release constraint:** No student note processing until the named owner completes and approves `planning/PILOT_PRIVACY_GATE.md`. Product is commercial, not research; no IRB gate applies unless the purpose changes.
 
 ## US-106 — Create and manage a private student study set (implemented locally)
 
@@ -111,9 +111,27 @@ As the pilot owner, I want evidence for data flows, provider terms, age/consent 
 
 **Acceptance criteria**
 
-- Every privacy gate item names an owner and evidence location, including provider data use/retention and account tier, Gemini API audience eligibility (including its under-18 client restriction), consent/IRB decision, note rights, backup expiry, and deletion contact.
+- Every privacy gate item names an owner and evidence location, including provider data use/retention and account tier, supported audience/age eligibility, user notice, note rights, backup expiry, and deletion contact.
 - Student generation remains behind a server-side feature flag and operator-adjustable quota.
 - Real-student invitations are blocked until the checklist is complete and a named reviewer records approval.
 - A small consented cohort readout reports quality, cost, first-question activation, and return without raw note text or credentials in analytics.
 
-**Current blocker:** The current Gemini API terms disallow API clients directed toward or likely to be accessed by people under 18. The pilot owner must verify product audience/access eligibility, the paid Cloud project, and UVA's IRB/consent requirements before approval. The research is documented in `planning/PILOT_PRIVACY_GATE.md`; the gate remains blocked.
+**Current blocker:** Product direction is commercial and not research. The current Gemini API and Google Cloud generative-AI terms have audience/use restrictions that may not fit a broad student product, including apps likely to be accessed by under-18s. The owner must resolve intended age range, provider eligibility, paid project, privacy notice, retention, and operational evidence before enabling note processing. See `planning/PILOT_PRIVACY_GATE.md`.
+
+## US-112 — Sign up from any school with a verified email (implemented locally)
+
+**GitHub issue:** [#165](https://github.com/skarne21/Clipcademy/issues/165)
+
+**User story**
+
+As a student at any school, I want to create an account with my own email address, so I can use ClipCademy without needing a UVA account or a teacher-issued identity.
+
+**Acceptance criteria**
+
+- Valid school, personal, and international email domains are accepted and normalized case-insensitively.
+- The account must verify ownership of its email before sign-in.
+- Email verification is not presented as proof of a student's school or age.
+- Invalid email syntax, duplicate-account privacy, password security, and sign-in rate limits continue to work.
+- Tests cover non-UVA signup, verification, and sign-in.
+
+**Implementation status:** Generic email normalization is implemented in `learning/accounts.py`; focused tests pass and all 341 `learning` backend tests pass under Python 3.11.

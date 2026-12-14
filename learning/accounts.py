@@ -1,4 +1,4 @@
-"""Account helpers for the refreshed UVA account flow."""
+"""Account helpers for ClipCademy accounts."""
 
 import hashlib
 import hmac
@@ -14,7 +14,6 @@ from pathlib import Path
 
 
 _EMAIL = re.compile(r"^[^\s@]+@([^\s@]+)$")
-_UVA_DOMAIN = "virginia.edu"
 _SCRYPT_N = 2**14
 _SCRYPT_R = 8
 _SCRYPT_P = 1
@@ -22,15 +21,20 @@ _SCRYPT_LENGTH = 64
 LOG = logging.getLogger(__name__)
 
 
-def normalize_uva_email(value):
-    """Return a canonical UVA email or reject malformed and lookalike domains."""
+def normalize_email(value):
+    """Return a canonical email address; ownership is established by verification."""
     if not isinstance(value, str):
-        raise ValueError("email must be a UVA email address")
+        raise ValueError("email address is invalid")
     address = value.strip()
     match = _EMAIL.fullmatch(address)
-    if not match or match.group(1).casefold() != _UVA_DOMAIN:
-        raise ValueError("email must be a UVA email address")
+    if not match or "." not in match.group(1) or address.startswith("@"):
+        raise ValueError("email address is invalid")
     return address.casefold()
+
+
+def normalize_uva_email(value):
+    """Compatibility alias for callers from the original UVA-only pilot."""
+    return normalize_email(value)
 
 
 def hash_password(password):
@@ -155,7 +159,7 @@ class AccountStore:
                 self.db.close()
 
     def user_by_email(self, email):
-        email = normalize_uva_email(email)
+        email = normalize_email(email)
         with self.lock:
             row = self.db.execute("SELECT * FROM users WHERE email=? AND deleted_at IS NULL", (email,)).fetchone()
         return row
@@ -212,7 +216,7 @@ class AccountStore:
         return True
 
     def sign_up(self, email, password, display_name, role):
-        email = normalize_uva_email(email)
+        email = normalize_email(email)
         if not isinstance(display_name, str) or not display_name.strip() or len(display_name.strip()) > 100:
             raise ValueError("display name must contain 1 to 100 characters")
         if role not in ("teacher", "student"):
@@ -253,7 +257,7 @@ class AccountStore:
     def resend_verification(self, email):
         """Email a fresh link to an unconfirmed account; the answer never says whether the account exists."""
         try:
-            email = normalize_uva_email(email)
+            email = normalize_email(email)
         except ValueError:
             return {"accepted": True}
         with self.lock:
@@ -265,7 +269,7 @@ class AccountStore:
 
     def request_password_reset(self, email):
         try:
-            email = normalize_uva_email(email)
+            email = normalize_email(email)
         except ValueError:
             return {"accepted": True}
         with self.lock:
@@ -297,7 +301,7 @@ class AccountStore:
 
     def authenticate(self, email, password):
         try:
-            email = normalize_uva_email(email)
+            email = normalize_email(email)
         except ValueError:
             return None
         with self.lock:
@@ -391,7 +395,7 @@ class AccountStore:
 
     def verify_signin_code(self, email, code, now=None):
         try:
-            email = normalize_uva_email(email)
+            email = normalize_email(email)
         except ValueError:
             return None
         if not isinstance(code, str) or not re.fullmatch(r"\d{6}", code):
@@ -424,7 +428,7 @@ class AccountStore:
 
     def trusted_device_user(self, email, token, now=None):
         try:
-            email = normalize_uva_email(email)
+            email = normalize_email(email)
         except ValueError:
             return None
         if not isinstance(token, str) or not token:

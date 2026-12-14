@@ -7,7 +7,7 @@ who checked it. Reset touches only the demo course's rows and folder; use a demo
 
     python3 learning/demo.py reset --data /path/to/demo-data --reviewer "Name of the person who reviewed it"
     python3 learning/demo.py reset --data ... --reviewer ... --code TRYME2    # the default code
-    python3 learning/demo.py reset --data ... --reviewer ... --teacher-email prof@virginia.edu
+    python3 learning/demo.py reset --data ... --reviewer ... --teacher-email prof@example.edu
 
 With --teacher-email the demo course becomes a unit in a demo class owned by that verified teacher account, and the
 class uses the same code, so signed-in students join it from the React app. Reset keeps the class and its students.
@@ -111,7 +111,7 @@ def reset(data_dir, reviewer, code=DEFAULT_CODE, teacher_email=None, class_name=
     if teacher_email is not None:
         users = accounts.AccountStore(data_dir / 'courses.db', data_dir / 'emails', connection=store.db, lock=store.lock)
         try:
-            teacher = users.user_by_email(accounts.normalize_uva_email(teacher_email))
+            teacher = users.user_by_email(accounts.normalize_email(teacher_email))
         except ValueError:
             teacher = None
         if not teacher or teacher['role'] != 'teacher' or not teacher['verified_at'] or teacher['deleted_at']:
@@ -177,7 +177,7 @@ def main(argv=None):
         return 1
     print(f"Demo class {out['join_code']} ready: {out['objectives']} topics, {out['questions']} questions, "
           f"{out['clips']} clips. Students open {out['class_path']}"
-          + (" after signing in with a UVA email." if 'class_id' in out else ''))
+          + (" after signing in with the verified account email." if 'class_id' in out else ''))
     return 0
 
 

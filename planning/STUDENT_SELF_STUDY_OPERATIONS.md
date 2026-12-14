@@ -1,5 +1,9 @@
 # Student self-study operator setup
 
+## Product and account scope
+
+ClipCademy is a commercial product, not a research study. Student accounts are open across schools: any valid email address may be used, and the owner must verify control of that address. A school-domain email or UVA affiliation is not required. Email verification proves account access, not age or school enrollment.
+
 Student note upload and generation are disabled unless both the feature flag and a non-empty data notice are configured. Keep them disabled until the privacy gate in [`PILOT_PRIVACY_GATE.md`](PILOT_PRIVACY_GATE.md) has an approved owner and evidence.
 
 ## Server settings
@@ -32,11 +36,11 @@ Do not enable the flag with a generic placeholder or unverified provider claims.
 ## Provider and audience gates
 
 - Google’s current [Gemini API Additional Terms](https://ai.google.dev/gemini-api/terms) distinguish unpaid from paid service. Unpaid service may use submitted content and responses to improve products and may involve human review; the terms warn against submitting sensitive, confidential, or personal information. The paid Gemini API tier requires the API to be called through a Cloud project with an active billing account; Google says it does not use prompts/responses to improve products, but retains them for a limited period for abuse and legal purposes. Google's [abuse monitoring page](https://ai.google.dev/gemini-api/docs/usage-policies) currently states 55 days. Verify the exact project and account before enabling.
-- The same Gemini terms say API users must be at least 18 and the API must not be used in API clients directed toward or likely to be accessed by people under 18. ClipCademy’s college context does not establish that the app cannot be accessed by minors; no age verification or under-18 access restriction is documented. Treat this as an unresolved provider eligibility blocker, even for a pilot intended only for adults, until the product audience and access controls are reviewed.
+- The product owner approved Gemini as the preferred model provider. The same Gemini terms say API users must be at least 18 and the API must not be used in API clients directed toward or likely to be accessed by people under 18. They also describe Gemini API use as for professional/business purposes, not consumer use. Google Cloud's current generative-AI service terms include a similar under-18 audience restriction, so Vertex AI is not an automatic workaround. ClipCademy now intends to serve students across schools; that broad audience may include minors. Treat Gemini-based student and teacher generation as disabled until the product's intended ages and provider eligibility are resolved. Commercial intent does not itself resolve these terms.
 - ElevenLabs’ [Zero Retention Mode documentation](https://elevenlabs.io/docs/eleven-api/resources/zero-retention-mode) says default history preservation is enabled; API deletion removes the associated audio/text from its database, while debugging/moderation logs may remain and database items can remain in backups up to 30 days. Zero Retention Mode is an enterprise option. Verify the actual workspace tier/settings and applicable terms before representing any retention promise.
 - The code sends full uploaded notes (including PDFs) to Gemini during outline/generation. Generated narration text may be sent to ElevenLabs when that voice provider is configured. See `learning/course_worker.py`, `video/course/generate.py`, `video/course/gemini.py`, and `video/course/course_tts.py`.
 
-This section records a code and public-terms review, not acceptance of provider terms, a legal determination, or approval to recruit. No real-student invitation or generation enablement until the blockers in `PILOT_PRIVACY_GATE.md` are resolved by the named owner and reviewer.
+This section records a code and public-terms review, not acceptance of provider terms or legal advice. The product owner has confirmed commercial use and no research purpose; IRB review is not a product launch gate. Keep student generation off until the provider/audience, billing, privacy notice, and operational blockers in `PILOT_PRIVACY_GATE.md` are resolved by the named owner and reviewer.
 
 ## Runtime behavior
 

@@ -505,3 +505,14 @@ Student generation remains disabled by default and requires an approved operator
 Production web build passes and `git diff --check` reported no whitespace errors before these follow-up edits. Python 3.11 is usable through its full executable path even though the `py` launcher reports no installed runtime. The `video` suite separately fails four tests because required biology prerendered assets are missing/mismatched; the `video/course` suite fails on 35 known fingerprint mismatches. Neither suite's files were changed for the self-study work. GitHub authentication is restored; the six self-study stories are filed as issues [#159](https://github.com/skarne21/Clipcademy/issues/159), [#160](https://github.com/skarne21/Clipcademy/issues/160), [#161](https://github.com/skarne21/Clipcademy/issues/161), [#162](https://github.com/skarne21/Clipcademy/issues/162), [#163](https://github.com/skarne21/Clipcademy/issues/163), and [#164](https://github.com/skarne21/Clipcademy/issues/164).
 
 The note-upload test first failed when `CLIPCADEMY_STUDENT_GEMINI_PAID_SERVICE_CONFIRMED` was absent. The server now requires the operator's paid-service attestation as well as the feature flag and privacy notice; the focused upload/outline/generation tests pass with the guard.
+
+## Commercial multi-school student access (US-112)
+
+The product owner confirmed ClipCademy is commercial, not research, prefers Gemini, and wants students from schools beyond UVA to register directly.
+
+| Step | Red | Green | What the tests caught |
+|---|---|---|---|
+| Generic email normalization | The new tests first failed because `normalize_email` did not exist; prior code accepted only `@virginia.edu` | Email normalization and the non-UVA student signup/verification/sign-in test pass | School domain is no longer an identity gate; email ownership still must be verified |
+| Full backend regression | Initial sandbox run could not bind the local test server | With localhost socket access, all 341 `learning` tests pass under Python 3.11 | Existing account, course, and local server integration behaviors remain green |
+
+GitHub issue [#165](https://github.com/skarne21/Clipcademy/issues/165) tracks the multi-school account story. The commercial readiness gate now removes IRB as a launch requirement and records provider eligibility, audience age, privacy notice, retention, and deletion as the remaining product launch checks. The Gemini terms review is documented in `planning/PILOT_PRIVACY_GATE.md`; provider preference does not remove those terms or confirm billing. Student note processing remains disabled until the product's cross-school audience and provider path are confirmed.

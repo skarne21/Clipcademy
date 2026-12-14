@@ -13,24 +13,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import accounts
 
 
-class UvaEmailTests(unittest.TestCase):
-    def test_accepts_uva_domain_case_insensitively_and_normalizes(self):
-        self.assertEqual(accounts.normalize_uva_email('Student@VIRGINIA.EDU'), 'student@virginia.edu')
-
-    def test_rejects_suffix_and_username_spoofing(self):
-        for address in (
-            'x@virginia.edu.evil.com',
-            'virginia.edu@gmail.com',
-            'student@notvirginia.edu',
-            'student@virginia.com',
-        ):
-            with self.subTest(address=address), self.assertRaises(ValueError):
-                accounts.normalize_uva_email(address)
+class EmailTests(unittest.TestCase):
+    def test_accepts_verified_email_domains_case_insensitively(self):
+        self.assertEqual(accounts.normalize_email('Student@VIRGINIA.EDU'), 'student@virginia.edu')
+        self.assertEqual(accounts.normalize_email('Learner@Example.edu'), 'learner@example.edu')
+        self.assertEqual(accounts.normalize_email('person@gmail.com'), 'person@gmail.com')
+        self.assertEqual(accounts.normalize_email('x@virginia.edu.evil.com'), 'x@virginia.edu.evil.com')
 
     def test_rejects_malformed_email(self):
         for address in ('', 'student', 'student@@virginia.edu', 'student @virginia.edu'):
             with self.subTest(address=address), self.assertRaises(ValueError):
-                accounts.normalize_uva_email(address)
+                accounts.normalize_email(address)
 
 
 class PasswordHashTests(unittest.TestCase):
@@ -65,6 +58,14 @@ class AccountStoreTests(unittest.TestCase):
         self.assertEqual(result['accepted'], True)
         self.assertIsNone(user['verified_at'])
         self.assertNotIn('a sufficiently long password', repr(dict(user)))
+
+    def test_student_signup_accepts_verified_email_from_any_school_or_provider(self):
+        result = self.store.sign_up('Learner@Example.edu', 'a sufficiently long password', 'Learner', 'student')
+        self.assertEqual(result, {'accepted': True})
+        token = self.store.last_local_email()['token']
+        self.assertEqual(self.store.last_local_email()['to'], 'learner@example.edu')
+        self.assertTrue(self.store.verify_email(token))
+        self.assertIsNotNone(self.store.authenticate('LEARNER@example.edu', 'a sufficiently long password'))
 
     def test_signup_can_recover_after_mail_transport_failure_without_disclosing_account(self):
         with mock.patch.object(self.store, 'mail_delivery', side_effect=TimeoutError('SMTP unavailable')):

@@ -1,6 +1,6 @@
 # Student Self-Study and Growth Spec
 
-**Status:** Proposed implementation spec
+**Status:** Product direction approved; implementation and launch gates in progress
 **Product:** ClipCademy
 **Audience:** Product, design, frontend, backend, and release owners
 
@@ -36,10 +36,13 @@ This should extend the existing account-based app and learning loop. It should n
 - Student practice already uses question-first recall and targeted follow-up explanations.
 - The current pilot privacy gate in `planning/PILOT_PRIVACY_GATE.md` is marked blocked and must be completed before inviting real students.
 - The UX review in `planning/UX_REVIEW.md` identifies two small open items: clearer confirmation after joining a class and a more visible route back to topics from the player.
+- ClipCademy is a commercial product, not a research study. Student account access is intended to work across institutions and must not depend on a `virginia.edu` address. The first implementation uses verified email ownership, not school-affiliation verification.
 
 The self-study feature should appear as a separate student-owned destination such as **My study sets**. It should reuse existing account and player patterns where possible, while keeping the ownership, generation, and privacy rules below explicit.
 
 ## 5. Target users and jobs
+
+The product serves students across schools rather than a single university. A verified email account is the identity requirement for the current release; school-specific eligibility and institutional single sign-on are future options, not signup gates.
 
 ### Primary user: independent student
 
@@ -237,7 +240,7 @@ Every page needs loading, empty, error, offline/timeout, and narrow mobile layou
 - Complete and approve `planning/PILOT_PRIVACY_GATE.md` before inviting real students. This feature increases collection of student-uploaded material and must be included in the data inventory and vendor review.
 - Before upload, disclose what is sent to generation providers, why it is processed, who can access it, how long it is retained, and how to delete it.
 - Confirm current provider and host terms for data use, retention, training, subprocessors, and region before release.
-- Confirm audience age and consent/institutional review requirements before recruitment.
+- Confirm the supported age range, applicable consent/guardian requirements, and provider eligibility before enabling student generation.
 - Require the uploader to confirm they own the notes or have permission to process them. Do not enable sharing or public access without rights review.
 - Encrypt transport, restrict stored files to authorized server access, and avoid public object URLs for private source materials.
 - Apply per-user and per-IP rate limits, upload scanning/validation, quota enforcement, and safe deletion.
@@ -278,7 +281,7 @@ Before choosing numeric launch thresholds, establish a baseline with a small, co
 ### Phase 0 — discovery and readiness
 
 - Interview students about current study workflow, materials they would upload, and trust concerns.
-- Confirm provider terms, audience age, consent/review needs, retention/deletion behavior, and privacy-gate owner.
+- Confirm provider terms, audience age, applicable consent requirements, retention/deletion behavior, and privacy-gate owner. ClipCademy is commercial, not research; IRB review is not a launch requirement unless the purpose changes to human-subjects research.
 - Define quota and a cost ceiling using measured provider usage.
 - Complete an integrated real-service UX pass for account, generation, playback, mobile, and accessibility.
 
@@ -324,7 +327,7 @@ Resolve and record these before implementation reaches real-student use:
 
 - Can student-owned study sets reuse teacher course generation tables and worker safely, or do they need separate ownership tables?
 - Which provider requests include student notes, and what are the verified data retention and training settings for the selected accounts/tiers?
-- What student age range and institution/IRB review applies to the initial cohort?
+- What student age range and guardian-consent controls apply to the launch audience? This is a commercial product, not a research cohort.
 - What is the first cohort quota and acceptable cost per activated student?
 - Should students create only private sets in Phase 1, or is there a compelling recipient-owned copy workflow ready for Phase 1? Default recommendation: private only.
 - What is the retention period for uploaded notes, extracted text, generated media, logs, and backups?
