@@ -44,7 +44,7 @@ export function JoinPage() {
     return (
       <div className="page-narrow">
         <h1>Join a class</h1>
-        <p className="lede">Sign in to join this class with your UVA email.</p>
+        <p className="lede">Sign in to join this class with your verified email.</p>
         <div className="row">
           <Link className="btn btn-primary" to="/signin" state={{ from: `/join/${code}` }}>Sign in</Link>
           <Link className="btn btn-secondary" to="/signup">Create an account</Link>

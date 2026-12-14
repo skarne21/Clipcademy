@@ -2,7 +2,7 @@
 // final-refresh-0; planning/FINAL_REFRESH_API_HANDOFF.md). The mock server speaks the same wire format, so these pin
 // both the paths and bodies the client sends and the shapes it hands the screens.
 import { describe, expect, it, vi } from 'vitest'
-import { ApiError, createApi, fetchTransport, isUvaEmail } from '../api/client.js'
+import { ApiError, createApi, fetchTransport, isValidEmail } from '../api/client.js'
 import { createMockServer, mockTransport } from '../api/mock.js'
 
 // The client on a mock server, recording every request it sends.
@@ -14,7 +14,7 @@ const fresh = (opts) => {
 }
 
 async function verifiedTeacher(server, api, email = 'pat@virginia.edu') {
-  await api.signUp({ email, password: 'correct horse', display_name: 'Pat', role: 'teacher' })
+  await api.signUp({ email, password: 'correct horse', display_name: 'Pat', role: 'teacher', age: 18 })
   await api.verifyEmail(server.outbox.at(-1).token)
   server.trustDevice(server.state.users.find((u) => u.email === email).user_id)
   return api.signIn({ email, password: 'correct horse' })
@@ -28,17 +28,18 @@ async function asStudent(server, api, code) {
   return s
 }
 
-describe('isUvaEmail', () => {
+describe('isValidEmail', () => {
   it.each([
     ['pat@virginia.edu', true],
-    ['Pat@Virginia.EDU', true],
-    [' pat@virginia.edu ', true],
-    ['x@virginia.edu.evil.com', false],
-    ['virginia.edu@gmail.com', false],
-    ['pat@cs.virginia.edu', false],
+    ['Pat@Example.EDU', true],
+    [' person@gmail.com ', true],
+    ['x@virginia.edu.evil.com', true],
+    ['virginia.edu@gmail.com', true],
+    ['pat@cs.virginia.edu', true],
     ['@virginia.edu', false],
     ['pat@virginia_edu', false],
-  ])('%s -> %s', (email, ok) => expect(isUvaEmail(email)).toBe(ok))
+    ['not-an-email', false],
+  ])('%s -> %s', (email, ok) => expect(isValidEmail(email)).toBe(ok))
 })
 
 describe('fetch transport', () => {
@@ -79,19 +80,21 @@ describe('fetch transport', () => {
 })
 
 describe('accounts (US-62 to US-66)', () => {
-  it('rejects non-UVA emails and short passwords on the server, on the right field', async () => {
+  it('rejects malformed emails, underage signup, and short passwords on the right field', async () => {
     const { api, paths } = fresh()
-    await expect(api.signUp({ email: 'x@virginia.edu.evil.com', password: 'correct horse', display_name: 'X', role: 'student' }))
-      .rejects.toMatchObject({ status: 400, field: 'email', message: 'Use your @virginia.edu email address.' })
-    await expect(api.signUp({ email: 'a@virginia.edu', password: 'short', display_name: 'A', role: 'student' }))
+    await expect(api.signUp({ email: 'not-an-email', password: 'correct horse', display_name: 'X', role: 'student', age: 18 }))
+      .rejects.toMatchObject({ status: 400, field: 'email', message: 'Enter a valid email address.' })
+    await expect(api.signUp({ email: 'a@example.edu', password: 'correct horse', display_name: 'A', role: 'student', age: 17 }))
+      .rejects.toMatchObject({ status: 400, field: 'age', message: 'You must be at least 18 to create an account.' })
+    await expect(api.signUp({ email: 'a@example.edu', password: 'short', display_name: 'A', role: 'student', age: 18 }))
       .rejects.toMatchObject({ field: 'password', message: 'Use at least 10 characters.' })
-    expect(paths()).toEqual(['POST /accounts', 'POST /accounts'])
+    expect(paths()).toEqual(['POST /accounts', 'POST /accounts', 'POST /accounts'])
   })
 
   it('answers sign-up the same way for a new and an existing email, and emails one verification link', async () => {
     const { server, api } = fresh()
-    const first = await api.signUp({ email: 'a@virginia.edu', password: 'correct horse', display_name: 'A', role: 'student' })
-    const again = await api.signUp({ email: 'a@virginia.edu', password: 'another one!', display_name: 'A', role: 'student' })
+    const first = await api.signUp({ email: 'a@example.edu', password: 'correct horse', display_name: 'A', role: 'student', age: 18 })
+    const again = await api.signUp({ email: 'a@example.edu', password: 'another one!', display_name: 'A', role: 'student', age: 18 })
     expect(first).toEqual({ accepted: true })
     expect(again).toEqual(first)
     expect(server.outbox.filter((m) => m.purpose === 'verify')).toHaveLength(1)
@@ -99,8 +102,8 @@ describe('accounts (US-62 to US-66)', () => {
 
   it('blocks sign-in until the email is verified; the link confirms it, again if reopened, and does not sign in', async () => {
     const { server, api } = fresh()
-    await api.signUp({ email: 'a@virginia.edu', password: 'correct horse', display_name: 'A', role: 'student' })
-    await expect(api.signIn({ email: 'a@virginia.edu', password: 'correct horse' })).rejects.toMatchObject({ status: 401, code: 'INVALID_CREDENTIALS' })
+    await api.signUp({ email: 'a@example.edu', password: 'correct horse', display_name: 'A', role: 'student', age: 18 })
+    await expect(api.signIn({ email: 'a@example.edu', password: 'correct horse' })).rejects.toMatchObject({ status: 401, code: 'INVALID_CREDENTIALS' })
     const { token } = server.outbox.at(-1)
     await expect(api.verifyEmail(token)).resolves.toEqual({ verified: true })
     await expect(api.me()).rejects.toMatchObject({ status: 401 })
@@ -111,7 +114,7 @@ describe('accounts (US-62 to US-66)', () => {
 
   it('asks for an emailed code on a new device and remembers the device afterwards', async () => {
     const { server, api, paths } = fresh()
-    await api.signUp({ email: 'pat@virginia.edu', password: 'correct horse', display_name: 'Pat', role: 'teacher' })
+    await api.signUp({ email: 'pat@virginia.edu', password: 'correct horse', display_name: 'Pat', role: 'teacher', age: 18 })
     await api.verifyEmail(server.outbox.at(-1).token)
     const first = await api.signIn({ email: 'pat@virginia.edu', password: 'correct horse' })
     expect(first).toEqual({ status: 'code_required', challenge_id: 'pat@virginia.edu' })

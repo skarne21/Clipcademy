@@ -65,9 +65,9 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
   const signedIn = () => current() ?? fail(401, 'session', 'sign in to continue', 'SESSION_REQUIRED')
   const teacher = () => { const u = signedIn(); if (u.role !== 'teacher') fail(403, 'role', 'teacher account required'); return u }
   const student = () => { const u = signedIn(); if (u.role !== 'student') fail(403, 'role', 'student account required'); return u }
-  const uva = (email) => {
+  const normalizeEmail = (email) => {
     const e = String(email ?? '').trim().toLowerCase()
-    if (!/^[^\s@]+@virginia\.edu$/.test(e)) fail(400, 'account', 'email must be a UVA email address', 'INVALID_ACCOUNT')
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) fail(400, 'account', 'email address is invalid', 'INVALID_ACCOUNT')
     return e
   }
   const issue = (user, purpose) => {
@@ -258,12 +258,15 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
 
   // Accounts
   on('POST', '/accounts', ({ body }) => {
-    const email = uva(body.email)
+    const email = normalizeEmail(body.email)
     if (typeof body.password !== 'string' || body.password.length < 10) fail(400, 'account', 'password must be at least 10 characters', 'INVALID_ACCOUNT')
     if (!text(body.display_name) || text(body.display_name).length > 100) fail(400, 'account', 'display name must contain 1 to 100 characters', 'INVALID_ACCOUNT')
+    if (!Number.isInteger(Number(body.age)) || Number(body.age) < 18 || Number(body.age) > 120) fail(400, 'account', 'age must be 18 or older', 'INVALID_ACCOUNT')
     if (!['teacher', 'student'].includes(body.role)) fail(400, 'account', 'role must be teacher or student', 'INVALID_ACCOUNT')
     if (!state.users.some((u) => u.email === email)) {
-      issue(addUser({ email, display_name: text(body.display_name), role: body.role, password: body.password, verified: false }), 'verify')
+      const user = addUser({ email, display_name: text(body.display_name), role: body.role, password: body.password, verified: false })
+      user.age_confirmed_at = now()
+      issue(user, 'verify')
     }
     return [202, { accepted: true }]
   })

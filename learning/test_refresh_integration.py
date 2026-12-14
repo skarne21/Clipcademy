@@ -74,7 +74,7 @@ class RefreshHttp(unittest.TestCase):
         email = f'{role}@virginia.edu'
         password = 'a local testing password'
         self.request('POST', '/accounts', 202,
-                     {'email': email, 'password': password, 'display_name': role.title(), 'role': role})
+                     {'email': email, 'password': password, 'display_name': role.title(), 'role': role, 'age': 18})
         self.request('POST', '/accounts/verify', 200, {'token': self.mail(email, 'verify')})
         self.request('POST', '/accounts/session', 202, {'email': email, 'password': password})
         signin, headers = self.request('POST', '/accounts/session/verify', 200,

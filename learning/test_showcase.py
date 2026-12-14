@@ -110,7 +110,7 @@ class DemoClass(unittest.TestCase):
     def user(self, email, role, verified=True):
         store = courses.CourseStore(self.data / 'courses.db')
         users = accounts.AccountStore(self.data / 'courses.db', self.data / 'emails', connection=store.db, lock=store.lock)
-        users.sign_up(email, 'correct horse battery', role.title(), role)
+        users.sign_up(email, 'correct horse battery', role.title(), role, 18)
         if verified:
             with store.db:
                 store.db.execute('UPDATE users SET verified_at=? WHERE email=?', (courses.now(), email))

@@ -1,6 +1,6 @@
 # Student self-study: GitHub issue drafts
 
-**Status:** Filed in GitHub as [#159](https://github.com/skarne21/Clipcademy/issues/159)–[#165](https://github.com/skarne21/Clipcademy/issues/165).
+**Status:** Filed in GitHub as [#159](https://github.com/skarne21/Clipcademy/issues/159)–[#166](https://github.com/skarne21/Clipcademy/issues/166).
 **Spec:** `planning/STUDENT_SELF_STUDY_SPEC.md`
 **Release constraint:** No student note processing until the named owner completes and approves `planning/PILOT_PRIVACY_GATE.md`. Product is commercial, not research; no IRB gate applies unless the purpose changes.
 
@@ -135,3 +135,24 @@ As a student at any school, I want to create an account with my own email addres
 - Tests cover non-UVA signup, verification, and sign-in.
 
 **Implementation status:** Generic email normalization is implemented in `learning/accounts.py`; focused tests pass and all 341 `learning` backend tests pass under Python 3.11.
+
+## US-113 — Require age 18 or older at signup
+
+**GitHub issue:** [#166](https://github.com/skarne21/Clipcademy/issues/166)
+
+**User story**
+
+As a student or teacher creating an account, I must enter an age of at least 18, so ClipCademy can refuse self-reported under-18 registrations.
+
+**Acceptance criteria**
+
+- Signup displays a required numeric age field with minimum 18 and maximum 120.
+- Browser validation and server validation reject missing, malformed, and under-18 ages.
+- Successful signup records only an age-confirmation timestamp; it does not retain exact age or date of birth.
+- Existing account databases migrate safely; old account rows keep a null age-confirmation timestamp.
+- Tests cover age 17, missing age, age 18, API rejection, and legacy database migration.
+- Product messaging explains that this is self-attestation, not identity-based age verification.
+
+**Important provider note:** This signup gate excludes people who report an age under 18. It does not, by itself, establish that the app is not likely to be accessed by under-18s under Gemini's client-level terms.
+
+**Implementation status:** Implemented in the signup UI, account API/store, and mock API. Focused and full test suites pass: 172 React tests, 344 `learning` backend tests, and the production web build.

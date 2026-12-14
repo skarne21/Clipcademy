@@ -160,7 +160,7 @@ describe('students (US-69)', () => {
     const { user } = setup({ path: `/join/${cls.join_code}`, server })
     expect(await screen.findByText(/Sign in to join this class/)).toBeInTheDocument()
     await user.click(within(screen.getByRole('main')).getByRole('link', { name: 'Sign in' }))
-    await user.type(await screen.findByLabelText('UVA email'), 'new@virginia.edu')
+    await user.type(await screen.findByLabelText('Email'), 'new@virginia.edu')
     await user.type(screen.getByLabelText('Password'), 'correct horse')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'BIOL 2100' })).toBeInTheDocument()

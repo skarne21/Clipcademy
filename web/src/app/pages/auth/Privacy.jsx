@@ -6,10 +6,10 @@ export function Privacy() {
     <div className="container page" style={{ maxWidth: 760 }}>
       <p className="eyebrow">Privacy</p>
       <h1>Privacy notice</h1>
-      <p className="lede">ClipCademy is for University of Virginia classes. Student records are education records under FERPA, so we keep as little as we can.</p>
+      <p className="lede">ClipCademy serves students across schools. We keep account and study data private and collect only what the product needs.</p>
       <h2>What we store</h2>
       <ul>
-        <li>Your UVA email, name, role, and a hash of your password (never the password itself).</li>
+        <li>Your email, name, role, age confirmation timestamp, and a hash of your password (never the password itself or your exact age).</li>
         <li>The classes you teach or have joined.</li>
         <li>For students: your answers, how sure you said you were, and your progress in each unit.</li>
         <li>For teachers: the notes you upload, the clips and questions made from them, and your review decisions.</li>

@@ -35,7 +35,7 @@ export function ForgotPassword() {
         <>
           <Alert>{error?.message}</Alert>
           <form className="stack" onSubmit={submit}>
-            <Field label="UVA email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <Field label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
             <Button type="submit" loading={busy}>Send reset link</Button>
           </form>
         </>

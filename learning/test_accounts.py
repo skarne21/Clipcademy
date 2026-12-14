@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 import io
 import json
+import sqlite3
 from unittest import mock
 from pathlib import Path
 from wsgiref.util import setup_testing_defaults
@@ -53,25 +54,51 @@ class AccountStoreTests(unittest.TestCase):
         self.addCleanup(self.store.close)
 
     def test_signup_normalizes_email_hashes_password_and_stays_unverified(self):
-        result = self.store.sign_up('Teacher@VIRGINIA.EDU', 'a sufficiently long password', 'Teacher One', 'teacher')
+        result = self.store.sign_up('Teacher@VIRGINIA.EDU', 'a sufficiently long password', 'Teacher One', 'teacher', 18)
         user = self.store.user_by_email('teacher@virginia.edu')
         self.assertEqual(result['accepted'], True)
         self.assertIsNone(user['verified_at'])
         self.assertNotIn('a sufficiently long password', repr(dict(user)))
 
     def test_student_signup_accepts_verified_email_from_any_school_or_provider(self):
-        result = self.store.sign_up('Learner@Example.edu', 'a sufficiently long password', 'Learner', 'student')
+        result = self.store.sign_up('Learner@Example.edu', 'a sufficiently long password', 'Learner', 'student', 18)
         self.assertEqual(result, {'accepted': True})
         token = self.store.last_local_email()['token']
         self.assertEqual(self.store.last_local_email()['to'], 'learner@example.edu')
         self.assertTrue(self.store.verify_email(token))
         self.assertIsNotNone(self.store.authenticate('LEARNER@example.edu', 'a sufficiently long password'))
 
+    def test_signup_requires_age_18_or_older_and_records_only_confirmation_time(self):
+        for age in (None, 17, 'seventeen', True):
+            with self.subTest(age=age), self.assertRaises(ValueError):
+                self.store.sign_up('adult@example.edu', 'a sufficiently long password', 'Adult', 'student', age)
+        self.store.sign_up('adult@example.edu', 'a sufficiently long password', 'Adult', 'student', 18)
+        user = self.store.user_by_email('adult@example.edu')
+        self.assertIsNotNone(user['age_confirmed_at'])
+        self.assertNotIn('age', user.keys())
+
+    def test_existing_account_database_gets_nullable_age_confirmation_column(self):
+        path = Path(self.temp.name) / 'legacy.db'
+        db = sqlite3.connect(path)
+        db.executescript("""
+            CREATE TABLE users (
+                user_id TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_salt TEXT NOT NULL,
+                password_digest TEXT NOT NULL, display_name TEXT NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('teacher','student')), created_at TEXT NOT NULL,
+                verified_at TEXT, deleted_at TEXT
+            );
+            INSERT INTO users VALUES ('legacy-user','old@example.edu','salt','digest','Old User','student','2020-01-01',NULL,NULL);
+        """)
+        db.close()
+        upgraded = accounts.AccountStore(path)
+        self.addCleanup(upgraded.close)
+        self.assertIsNone(upgraded.user_by_email('old@example.edu')['age_confirmed_at'])
+
     def test_signup_can_recover_after_mail_transport_failure_without_disclosing_account(self):
         with mock.patch.object(self.store, 'mail_delivery', side_effect=TimeoutError('SMTP unavailable')):
-            result = self.store.sign_up('retry@virginia.edu', 'a sufficiently long password', 'Retry', 'student')
+            result = self.store.sign_up('retry@virginia.edu', 'a sufficiently long password', 'Retry', 'student', 18)
         self.assertEqual(result, {'accepted': True})
-        again = self.store.sign_up('retry@virginia.edu', 'a sufficiently long password', 'Retry', 'student')
+        again = self.store.sign_up('retry@virginia.edu', 'a sufficiently long password', 'Retry', 'student', 18)
         self.assertEqual(again, result)
         self.assertTrue(self.store.verify_email(self.store.last_local_email()['token']))
 
@@ -81,7 +108,7 @@ class AccountStoreTests(unittest.TestCase):
         self.assertTrue(self.store.signin_limited('user@virginia.edu', 'another-client'))
 
     def test_signup_returns_hashed_verification_token(self):
-        result = self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student')
+        result = self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student', 18)
         token = self.store.last_local_email()['token']
         self.assertNotEqual(result.get('verification_token'), token)
         self.assertTrue(self.store.verify_email(token))
@@ -89,7 +116,7 @@ class AccountStoreTests(unittest.TestCase):
 
     def test_opening_a_verification_link_again_still_confirms_until_it_expires(self):
         # Mail scanners (Microsoft Safe Links) open links before the person does; a second open must not say "expired".
-        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student')
+        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student', 18)
         token = self.store.last_local_email()['token']
         self.assertTrue(self.store.verify_email(token, now='2026-01-01T00:00:00Z'))
         first = self.store.user_by_email('student@virginia.edu')['verified_at']
@@ -98,30 +125,30 @@ class AccountStoreTests(unittest.TestCase):
         self.assertFalse(self.store.verify_email(token, now='2999-01-01T00:00:00Z'))
 
     def test_verification_link_of_a_deleted_account_does_not_confirm(self):
-        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student')
+        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student', 18)
         token = self.store.last_local_email()['token']
         self.assertTrue(self.store.verify_email(token))
         self.store.db.execute("UPDATE users SET deleted_at='2026-01-01T00:00:00Z'")
         self.assertFalse(self.store.verify_email(token))
 
     def test_verification_token_expires_and_duplicate_signup_is_indistinguishable(self):
-        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student')
+        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student', 18)
         first_token = self.store.last_local_email()['token']
         self.assertFalse(self.store.verify_email(first_token, now='2999-01-01T00:00:00Z'))
         count = self.store.user_count()
-        result = self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Other Name', 'student')
+        result = self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Other Name', 'student', 18)
         self.assertEqual(result, {'accepted': True})
         self.assertEqual(self.store.user_count(), count)
 
     def test_unverified_account_cannot_authenticate(self):
-        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student')
+        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student', 18)
         self.assertIsNone(self.store.authenticate('student@virginia.edu', 'a sufficiently long password'))
         token = self.store.last_local_email()['token']
         self.store.verify_email(token)
         self.assertIsNotNone(self.store.authenticate('student@virginia.edu', 'a sufficiently long password'))
 
     def test_session_is_server_side_expires_and_can_be_revoked(self):
-        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student')
+        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student', 18)
         self.store.verify_email(self.store.last_local_email()['token'])
         user = self.store.authenticate('student@virginia.edu', 'a sufficiently long password')
         tokens = self.store.create_session(user['user_id'])
@@ -132,7 +159,7 @@ class AccountStoreTests(unittest.TestCase):
         self.assertIsNone(self.store.session(tokens['session_token']))
 
     def test_password_reset_is_single_use_expires_and_revokes_sessions(self):
-        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student')
+        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student', 18)
         self.store.verify_email(self.store.last_local_email()['token'])
         user = self.store.authenticate('student@virginia.edu', 'a sufficiently long password')
         session = self.store.create_session(user['user_id'])
@@ -151,7 +178,7 @@ class AccountStoreTests(unittest.TestCase):
         self.assertEqual(list(self.store.email_dir.glob('*.json')), [])
 
     def test_account_deletion_removes_identity_and_keeps_only_aggregate_attempt_count(self):
-        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student')
+        self.store.sign_up('student@virginia.edu', 'a sufficiently long password', 'Student One', 'student', 18)
         self.store.verify_email(self.store.last_local_email()['token'])
         user = self.store.user_by_email('student@virginia.edu')
         self.store.record_attempt_count(user['user_id'], 3)
@@ -191,7 +218,7 @@ class AccountApiTests(unittest.TestCase):
 
     def signed_in(self, email, role):
         body = {'email': email, 'password': 'a sufficiently long password',
-                'display_name': role.title(), 'role': role}
+                'display_name': role.title(), 'role': role, 'age': 18}
         self.call('POST', '/accounts', body)
         self.call('POST', '/accounts/verify', {'token': self.store.last_local_email()['token']})
         self.call('POST', '/accounts/session', {'email': email, 'password': body['password']})
@@ -415,7 +442,7 @@ class AccountApiTests(unittest.TestCase):
 
     def test_signup_and_email_verification_are_available_as_api_routes(self):
         body = {'email': 'student@virginia.edu', 'password': 'a sufficiently long password',
-                'display_name': 'Student One', 'role': 'student'}
+                'display_name': 'Student One', 'role': 'student', 'age': 18}
         status, _, response = self.call('POST', '/accounts', body)
         self.assertEqual(status, 202)
         self.assertEqual(response, {'accepted': True})
@@ -423,10 +450,22 @@ class AccountApiTests(unittest.TestCase):
         status, _, response = self.call('POST', '/accounts/verify', {'token': token})
         self.assertEqual((status, response['verified']), (200, True))
 
+    def test_signup_api_rejects_under_18_and_missing_age(self):
+        for age in (None, 17):
+            body = {'email': 'student@example.edu', 'password': 'a sufficiently long password',
+                    'display_name': 'Student One', 'role': 'student', 'age': 18}
+            if age is None:
+                body.pop('age')
+            else:
+                body['age'] = age
+            status, _, error = self.call('POST', '/accounts', body)
+            self.assertEqual((status, error['error']['code'], error['error']['field']),
+                             (400, 'INVALID_ACCOUNT', 'age'))
+
     def test_resend_verification_emails_a_new_link_only_to_unverified_accounts(self):
         mail = Path(self.temp.name) / 'mail'
         body = {'email': 'student@virginia.edu', 'password': 'a sufficiently long password',
-                'display_name': 'Student One', 'role': 'student'}
+                'display_name': 'Student One', 'role': 'student', 'age': 18}
         self.call('POST', '/accounts', body)
         first = self.store.last_local_email()['token']
         status, _, response = self.call('POST', '/accounts/verify/resend', {'email': 'Student@Virginia.edu'})
@@ -443,7 +482,7 @@ class AccountApiTests(unittest.TestCase):
 
     def test_unverified_signin_fails_and_signup_does_not_disclose_duplicates(self):
         body = {'email': 'student@virginia.edu', 'password': 'a sufficiently long password',
-                'display_name': 'Student One', 'role': 'student'}
+                'display_name': 'Student One', 'role': 'student', 'age': 18}
         first = self.call('POST', '/accounts', body)
         email_count = len(list((Path(self.temp.name) / 'mail').glob('*.json')))
         second = self.call('POST', '/accounts', body)
@@ -454,7 +493,7 @@ class AccountApiTests(unittest.TestCase):
 
     def test_verified_signin_uses_http_only_cookie_and_csrf_protected_signout(self):
         body = {'email': 'student@virginia.edu', 'password': 'a sufficiently long password',
-                'display_name': 'Student One', 'role': 'student'}
+                'display_name': 'Student One', 'role': 'student', 'age': 18}
         self.call('POST', '/accounts', body)
         verify_token = self.store.last_local_email()['token']
         self.call('POST', '/accounts/verify', {'token': verify_token})
@@ -475,7 +514,7 @@ class AccountApiTests(unittest.TestCase):
 
     def test_failed_signins_are_limited_after_five_attempts(self):
         body = {'email': 'student@virginia.edu', 'password': 'a sufficiently long password',
-                'display_name': 'Student One', 'role': 'student'}
+                'display_name': 'Student One', 'role': 'student', 'age': 18}
         self.call('POST', '/accounts', body)
         self.call('POST', '/accounts/verify', {'token': self.store.last_local_email()['token']})
         for _ in range(5):
@@ -486,7 +525,7 @@ class AccountApiTests(unittest.TestCase):
 
     def test_new_device_needs_email_code_and_remembered_device_skips_code_for_30_days(self):
         body = {'email': 'student@virginia.edu', 'password': 'a sufficiently long password',
-                'display_name': 'Student One', 'role': 'student'}
+                'display_name': 'Student One', 'role': 'student', 'age': 18}
         self.call('POST', '/accounts', body)
         self.call('POST', '/accounts/verify', {'token': self.store.last_local_email()['token']})
         status, _, response = self.call('POST', '/accounts/session', {'email': body['email'],
@@ -510,7 +549,7 @@ class AccountApiTests(unittest.TestCase):
 
     def test_verified_teacher_account_can_use_teacher_routes_with_csrf(self):
         body = {'email': 'teacher@virginia.edu', 'password': 'a sufficiently long password',
-                'display_name': 'Teacher One', 'role': 'teacher'}
+                'display_name': 'Teacher One', 'role': 'teacher', 'age': 18}
         self.call('POST', '/accounts', body)
         self.call('POST', '/accounts/verify', {'token': self.store.last_local_email()['token']})
         self.call('POST', '/accounts/session', {'email': body['email'], 'password': body['password']})
@@ -527,7 +566,7 @@ class AccountApiTests(unittest.TestCase):
 
     def test_signin_code_is_locked_after_five_wrong_tries(self):
         body = {'email': 'student@virginia.edu', 'password': 'a sufficiently long password',
-                'display_name': 'Student One', 'role': 'student'}
+                'display_name': 'Student One', 'role': 'student', 'age': 18}
         self.call('POST', '/accounts', body)
         self.call('POST', '/accounts/verify', {'token': self.store.last_local_email()['token']})
         self.call('POST', '/accounts/session', {'email': body['email'], 'password': body['password']})
@@ -541,7 +580,7 @@ class AccountApiTests(unittest.TestCase):
 
     def test_delete_account_requires_csrf_and_clears_server_session(self):
         body = {'email': 'student@virginia.edu', 'password': 'a sufficiently long password',
-                'display_name': 'Student One', 'role': 'student'}
+                'display_name': 'Student One', 'role': 'student', 'age': 18}
         self.call('POST', '/accounts', body)
         self.call('POST', '/accounts/verify', {'token': self.store.last_local_email()['token']})
         self.call('POST', '/accounts/session', {'email': body['email'], 'password': body['password']})

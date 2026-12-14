@@ -19,8 +19,8 @@ export class ApiError extends Error {
   }
 }
 
-// US-62: exactly "<something>@virginia.edu", ignoring case and surrounding spaces. Subdomains are not accepted.
-export const isUvaEmail = (email) => /^[^\s@]+@virginia\.edu$/i.test(String(email ?? '').trim())
+// Accounts work across schools; email ownership is confirmed with a verification link.
+export const isValidEmail = (email) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(String(email ?? '').trim())
 
 export function fetchTransport(fetchImpl = (...args) => fetch(...args)) {
   return async ({ method, path, headers, body }) => {
@@ -56,8 +56,8 @@ function screenError(status, raw = {}) {
   else if (code === 'TOKEN_INVALID' || code === 'RESET_INVALID') out = { ...out, field: m.includes('password is too short') ? null : out.field, message: 'This link has expired or was already used.' }
   else if (code === 'CSRF_INVALID') out = { ...out, code: 'CSRF', message: 'Your session expired. Reload the page.' }
   else if (code === 'INVALID_ACCOUNT') {
-    const f = m.includes('email') ? 'email' : m.includes('password') ? 'password' : m.includes('display name') ? 'display_name' : m.includes('role') ? 'role' : null
-    const words = { email: 'Use your @virginia.edu email address.', password: 'Use at least 10 characters.', display_name: 'Enter your name (up to 100 characters).', role: 'Choose teacher or student.' }
+    const f = m.includes('email') ? 'email' : m.includes('password') ? 'password' : m.includes('display name') ? 'display_name' : m.includes('age') ? 'age' : m.includes('role') ? 'role' : null
+    const words = { email: 'Enter a valid email address.', password: 'Use at least 10 characters.', display_name: 'Enter your name (up to 100 characters).', age: 'You must be at least 18 to create an account.', role: 'Choose teacher or student.' }
     out = { ...out, field: f, message: words[f] ?? out.message }
   } else if (code === 'STATE_CONFLICT' && field === 'course_version') out = { ...out, code: 'VERSION_CHANGED', snapshot: null }
   else if (code === 'PREMIUM_REQUIRED') out = { ...out, code: 'PLAN_REQUIRED', message: 'That choice is part of Premium.' }
@@ -213,7 +213,7 @@ export function createApi(transport) {
     onSignedOut: (fn) => { listeners.add(fn); return () => listeners.delete(fn) },
 
     // Accounts (US-62 to US-66)
-    signUp: ({ email, password, display_name, role }) => post('/accounts', { email, password, display_name, role }),
+    signUp: ({ email, password, display_name, role, age }) => post('/accounts', { email, password, display_name, role, age }),
     // The backend confirms the address but does not sign in; the screen then asks the person to sign in.
     verifyEmail: (token) => post('/accounts/verify', { token }),
     resendVerification: (email) => post('/accounts/verify/resend', { email }),

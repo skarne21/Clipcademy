@@ -2681,9 +2681,13 @@ def make_courses_app(store, data_dir, teacher_token, worker=None, allow_legacy_b
             body = read_json(environ)
             try:
                 result = account_store.sign_up(body.get('email'), body.get('password'),
-                                               body.get('display_name'), body.get('role'))
+                                               body.get('display_name'), body.get('role'), body.get('age'))
             except ValueError as error:
-                raise HttpError(400, 'account', str(error), code='INVALID_ACCOUNT')
+                message = str(error)
+                field = next((name for name, label in (('email', 'email'), ('password', 'password'),
+                                                        ('display_name', 'display name'), ('age', 'age'),
+                                                        ('role', 'role')) if label in message.lower()), 'account')
+                raise HttpError(400, field, message, code='INVALID_ACCOUNT')
             return 202, result
         if parts == ['accounts', 'verify'] and method == 'POST':
             token = read_json(environ).get('token')

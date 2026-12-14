@@ -6,20 +6,31 @@ import { seededServer, setup } from './helpers.jsx'
 
 const server = () => createMockServer({ persist: false, latency: 0 })
 
-async function fillSignUp(user, { email = 'pat@virginia.edu', password = 'correct horse', name = 'Pat Kim', role = 'Teacher' } = {}) {
-  await user.type(await screen.findByLabelText('UVA email'), email)
+async function fillSignUp(user, { email = 'pat@example.edu', password = 'correct horse', name = 'Pat Kim', age = '18', role = 'Teacher' } = {}) {
+  await user.type(await screen.findByLabelText('Email'), email)
   await user.type(screen.getByLabelText('Password'), password)
   await user.type(screen.getByLabelText('Your name'), name)
+  await user.type(screen.getByLabelText('Age'), age)
   await user.click(screen.getByRole('radio', { name: new RegExp(`^${role}`) }))
   await user.click(screen.getByRole('button', { name: 'Create account' }))
 }
 
 describe('sign up (US-62)', () => {
-  it('refuses a non-UVA email before calling the server', async () => {
+  it('accepts email from another school or provider', async () => {
     const s = server()
     const { user } = setup({ path: '/signup', server: s })
-    await fillSignUp(user, { email: 'x@virginia.edu.evil.com' })
-    expect(screen.getByLabelText('UVA email')).toHaveAccessibleDescription('Use your @virginia.edu email address.')
+    await fillSignUp(user, { email: 'pat@example.edu' })
+    expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeInTheDocument()
+    expect(s.outbox.at(-1)).toMatchObject({ purpose: 'verify', to: 'pat@example.edu' })
+  })
+
+  it('refuses ages under 18 before calling the server', async () => {
+    const s = server()
+    const { user } = setup({ path: '/signup', server: s })
+    await fillSignUp(user, { age: '17' })
+    const age = screen.getByLabelText('Age')
+    expect(age).toHaveAttribute('min', '18')
+    expect(age).toHaveAccessibleDescription('You must be at least 18 to create an account.')
     expect(s.state.users).toHaveLength(0)
   })
 
@@ -33,8 +44,9 @@ describe('sign up (US-62)', () => {
 
   it('asks for a name and a role', async () => {
     const { user } = setup({ path: '/signup' })
-    await user.type(await screen.findByLabelText('UVA email'), 'pat@virginia.edu')
+    await user.type(await screen.findByLabelText('Email'), 'pat@example.edu')
     await user.type(screen.getByLabelText('Password'), 'correct horse')
+    await user.type(screen.getByLabelText('Age'), '18')
     await user.click(screen.getByRole('button', { name: 'Create account' }))
     expect(screen.getByLabelText('Your name')).toHaveAccessibleDescription('Enter your name.')
     expect(screen.getByText('Choose teacher or student.')).toBeInTheDocument()
@@ -45,9 +57,9 @@ describe('sign up (US-62)', () => {
     s.addUser({ email: 'taken@virginia.edu', display_name: 'T', role: 'student' })
     const { user } = setup({ path: '/signup', server: s })
     await fillSignUp(user)
-    expect(await screen.findByRole('heading', { name: 'Check your UVA email' })).toBeInTheDocument()
-    expect(screen.getByText(/pat@virginia.edu/)).toBeInTheDocument()
-    expect(s.outbox.at(-1)).toMatchObject({ purpose: 'verify', to: 'pat@virginia.edu' })
+    expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeInTheDocument()
+    expect(screen.getByText(/pat@example.edu/)).toBeInTheDocument()
+    expect(s.outbox.at(-1)).toMatchObject({ purpose: 'verify', to: 'pat@example.edu' })
   })
 
   it('links the privacy notice, which says what is stored and how to delete it (US-66)', async () => {
@@ -64,7 +76,7 @@ describe('verify email (US-63)', () => {
     const s = server()
     const { user, unmount } = setup({ path: '/signup', server: s })
     await fillSignUp(user)
-    await screen.findByRole('heading', { name: 'Check your UVA email' })
+    await screen.findByRole('heading', { name: 'Check your email' })
     const { token } = s.outbox.at(-1)
     unmount()
     const next = setup({ path: `/verify?token=${token}`, server: s })
@@ -79,16 +91,16 @@ describe('verify email (US-63)', () => {
     s.addUser({ email: 'pat@virginia.edu', display_name: 'Pat', role: 'teacher', verified: false })
     const { user } = setup({ path: '/verify?token=bogus', server: s })
     expect(await screen.findByText('This link has expired or was already used.')).toBeInTheDocument()
-    await user.type(screen.getByLabelText('UVA email'), 'pat@virginia.edu')
+    await user.type(screen.getByLabelText('Email'), 'pat@virginia.edu')
     await user.click(screen.getByRole('button', { name: 'Send a new link' }))
-    expect(await screen.findByRole('heading', { name: 'Check your UVA email' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeInTheDocument()
     expect(s.outbox.at(-1)).toMatchObject({ purpose: 'verify', to: 'pat@virginia.edu' })
   })
 })
 
 describe('sign in (US-63, US-64)', () => {
   async function signIn(user, email = 'pat@virginia.edu', password = 'correct horse') {
-    await user.type(await screen.findByLabelText('UVA email'), email)
+    await user.type(await screen.findByLabelText('Email'), email)
     await user.type(screen.getByLabelText('Password'), password)
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
   }
@@ -110,7 +122,7 @@ describe('sign in (US-63, US-64)', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Email or password is not correct. Just signed up? Confirm your email first.')
     await user.click(within(alert).getByRole('button', { name: 'Send the link again' }))
-    expect(await screen.findByRole('heading', { name: 'Check your UVA email' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Check your email' })).toBeInTheDocument()
   })
 
   it('asks for the emailed code on a new device, then remembers the device', async () => {
@@ -171,7 +183,7 @@ describe('password reset (US-64)', () => {
     s.addUser({ email: 'pat@virginia.edu', display_name: 'Pat', role: 'teacher' })
     const { user, unmount } = setup({ path: '/signin', server: s })
     await user.click(await screen.findByRole('link', { name: 'Forgot password?' }))
-    await user.type(await screen.findByLabelText('UVA email'), 'pat@virginia.edu')
+    await user.type(await screen.findByLabelText('Email'), 'pat@virginia.edu')
     await user.click(screen.getByRole('button', { name: 'Send reset link' }))
     expect(await screen.findByText('If that account exists, we sent a reset link.')).toBeInTheDocument()
     const { token } = s.outbox.at(-1)

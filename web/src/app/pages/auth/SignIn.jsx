@@ -74,13 +74,13 @@ export function SignIn() {
   return (
     <div className="page-narrow">
       <h1>Sign in</h1>
-      <p className="muted">Use your UVA email.</p>
+      <p className="muted">Use the email address you verified when creating your account.</p>
       <Alert action={error?.code === 'INVALID_CREDENTIALS' && <Button size="sm" variant="secondary" onClick={resend}>Send the link again</Button>}>
         {error?.message}
         {error?.code === 'INVALID_CREDENTIALS' && <> Just signed up? Confirm your email first.</>}
       </Alert>
       <form className="stack" onSubmit={submit}>
-        <Field label="UVA email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <Field label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         <Field label="Password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
         <div className="row-between">
           <Link to="/forgot">Forgot password?</Link>

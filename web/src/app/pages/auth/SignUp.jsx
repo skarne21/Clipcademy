@@ -1,15 +1,16 @@
-// US-62: sign up with a UVA email, a password, a name and a role. The server checks the same rules.
+// US-62/112: sign up with a verified email, password, name, age confirmation and role.
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { isUvaEmail } from '../../api/client.js'
+import { isValidEmail } from '../../api/client.js'
 import { useApi } from '../../auth.jsx'
 import { Alert, Button, Field } from '../../components/ui.jsx'
 
-export function validateSignUp({ email, password, display_name, role }) {
+export function validateSignUp({ email, password, display_name, age, role }) {
   const errors = {}
-  if (!isUvaEmail(email)) errors.email = 'Use your @virginia.edu email address.'
+  if (!isValidEmail(email)) errors.email = 'Enter a valid email address.'
   if ((password ?? '').length < 10) errors.password = 'Use at least 10 characters.'
   if (!display_name?.trim()) errors.display_name = 'Enter your name.'
+  if (!Number.isInteger(Number(age)) || Number(age) < 18 || Number(age) > 120) errors.age = 'You must be at least 18 to create an account.'
   if (!['teacher', 'student'].includes(role)) errors.role = 'Choose teacher or student.'
   return errors
 }
@@ -17,7 +18,7 @@ export function validateSignUp({ email, password, display_name, role }) {
 export function SignUp() {
   const api = useApi()
   const navigate = useNavigate()
-  const [form, setForm] = useState({ email: '', password: '', display_name: '', role: '' })
+  const [form, setForm] = useState({ email: '', password: '', display_name: '', age: '', role: '' })
   const [errors, setErrors] = useState({})
   const [busy, setBusy] = useState(false)
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }))
@@ -30,7 +31,7 @@ export function SignUp() {
     setBusy(true)
     try {
       const email = form.email.trim().toLowerCase()
-      await api.signUp({ ...form, email, display_name: form.display_name.trim() })
+      await api.signUp({ ...form, email, age: Number(form.age), display_name: form.display_name.trim() })
       navigate(`/check-email?email=${encodeURIComponent(email)}`)
     } catch (err) {
       setErrors(err.field ? { [err.field]: err.message } : { _: err.message })
@@ -42,15 +43,18 @@ export function SignUp() {
   return (
     <div className="page-narrow">
       <h1>Create your account</h1>
-      <p className="muted">For University of Virginia teachers and students. We’ll email you a link to confirm.</p>
+      <p className="muted">For students and teachers at any school. We’ll email you a link to confirm your account.</p>
       <Alert>{errors._}</Alert>
       <form className="stack" onSubmit={submit} noValidate>
-        <Field label="UVA email" name="email" type="email" autoComplete="email" placeholder="you@virginia.edu"
+        <Field label="Email" name="email" type="email" autoComplete="email" placeholder="you@example.edu"
           value={form.email} onChange={set('email')} error={errors.email} />
         <Field label="Password" name="password" type="password" autoComplete="new-password" hint="At least 10 characters."
           value={form.password} onChange={set('password')} error={errors.password} />
         <Field label="Your name" name="display_name" autoComplete="name" hint="Your teacher and classmates see this."
           value={form.display_name} onChange={set('display_name')} error={errors.display_name} />
+        <Field label="Age" name="age" type="number" min="18" max="120" step="1" inputMode="numeric" autoComplete="off" required
+          hint="You must be 18 or older. We store that you confirmed the minimum age, not your exact age."
+          value={form.age} onChange={set('age')} error={errors.age} />
         <fieldset aria-describedby={errors.role ? 'role-error' : undefined}>
           <legend>I am a</legend>
           <div className="stack" style={{ gap: 8 }}>

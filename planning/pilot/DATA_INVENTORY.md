@@ -22,6 +22,7 @@ closed** (board resolution 3, spec mandate 10).
 | Server logs | Host logs: method, path, error type. No request bodies, keys or uploaded text | Host provider | Host default (**Decision needed**) | Host rotation |
 | Backups | `learning/backup.py` archives (databases plus media) | Wherever archives are kept (**Decision needed**) | **Decision needed** (spec default: 30 days rolling) | Expiry; deletions reach backups only when old archives expire |
 | Instructor contact details | Not stored by the app | — | — | — |
+| Account identity and age eligibility | `courses.db` `users`: verified email, display name, role, password hash, `age_confirmed_at` timestamp | Account email provider receives verification/sign-in/password links. The app does not store the entered numeric age or date of birth. | Until account deletion; email provider retention remains to be verified | Account deletion removes the user row; external email and backups follow provider/backup retention |
 
 ## Rules the code already follows
 
@@ -39,7 +40,7 @@ closed** (board resolution 3, spec mandate 10).
 | Send excerpts, not whole files, to Gemini; or record the whole-file upload as an accepted risk | Member A (A3/A4) | Not built |
 | Retention periods and a cleanup job for uploads, sessions, attempts and rejected drafts | Member A (A1) | Partly built: superseded versions are cleaned up after 30 days; the rest is not |
 | Student data access and deletion path ("My data" panel or via the instructor) | Members A and B | Not built |
-| Age confirmation: pilot limited to students 18 or older | Instructor and product lead | **Decision needed** |
+| Age confirmation: new accounts self-report age 18 or older; decide whether this is adequate for launch and provider terms | Product lead | **Implemented as self-attestation; not independent age verification and does not resolve Google's app-audience restriction** |
 | Instructor's attestation of rights to the notes, with timestamp | Member A (upload form) | Not built |
 | Encryption at rest for `/data` and backups, or a written residual risk | Engineering lead | **Decision needed** (host dependent) |
 | Rate limits on class join and session creation | Member A (A2) | **Built**: 20 joins per IP per 10 minutes, 10 sessions per IP per hour, 200 sessions per course per day |

@@ -37,6 +37,7 @@ This should extend the existing account-based app and learning loop. It should n
 - The current pilot privacy gate in `planning/PILOT_PRIVACY_GATE.md` is marked blocked and must be completed before inviting real students.
 - The UX review in `planning/UX_REVIEW.md` identifies two small open items: clearer confirmation after joining a class and a more visible route back to topics from the player.
 - ClipCademy is a commercial product, not a research study. Student account access is intended to work across institutions and must not depend on a `virginia.edu` address. The first implementation uses verified email ownership, not school-affiliation verification.
+- New accounts must self-report an age of 18 or older; the server enforces the minimum and stores only the time of that confirmation, not the exact age or date of birth. This blocks under-18 self-reported signups but does not independently verify age or settle a provider's rule about the app's overall audience.
 
 The self-study feature should appear as a separate student-owned destination such as **My study sets**. It should reuse existing account and player patterns where possible, while keeping the ownership, generation, and privacy rules below explicit.
 

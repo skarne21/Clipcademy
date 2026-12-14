@@ -98,6 +98,7 @@ class AccountStore:
                     display_name TEXT NOT NULL,
                     role TEXT NOT NULL CHECK(role IN ('teacher','student')),
                     created_at TEXT NOT NULL,
+                    age_confirmed_at TEXT,
                     verified_at TEXT,
                     deleted_at TEXT
                 );
@@ -152,6 +153,9 @@ class AccountStore:
                     deleted_at TEXT NOT NULL
                 );
             """)
+            user_columns = {row['name'] for row in self.db.execute('PRAGMA table_info(users)')}
+            if 'age_confirmed_at' not in user_columns:
+                self.db.execute('ALTER TABLE users ADD COLUMN age_confirmed_at TEXT')
 
     def close(self):
         if self._owns_connection:
@@ -215,8 +219,12 @@ class AccountStore:
             return False
         return True
 
-    def sign_up(self, email, password, display_name, role):
+    def sign_up(self, email, password, display_name, role, age=None):
         email = normalize_email(email)
+        if type(age) is str and re.fullmatch(r"\d{1,3}", age.strip()):
+            age = int(age.strip())
+        if type(age) is not int or age < 18 or age > 120:
+            raise ValueError("age must be 18 or older")
         if not isinstance(display_name, str) or not display_name.strip() or len(display_name.strip()) > 100:
             raise ValueError("display name must contain 1 to 100 characters")
         if role not in ("teacher", "student"):
@@ -227,9 +235,9 @@ class AccountStore:
             existing = self.db.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone()
             if existing:
                 return {"accepted": True}
-            self.db.execute("INSERT INTO users (user_id,email,password_salt,password_digest,display_name,role,created_at) "
-                            "VALUES (?,?,?,?,?,?,?)",
-                            (user_id, email, record["salt"], record["digest"], display_name.strip(), role, _utc()))
+            self.db.execute("INSERT INTO users (user_id,email,password_salt,password_digest,display_name,role,created_at,age_confirmed_at) "
+                            "VALUES (?,?,?,?,?,?,?,?)",
+                            (user_id, email, record["salt"], record["digest"], display_name.strip(), role, _utc(), _utc()))
         if not self._issue_token(user_id, email, "verify", timedelta(hours=24)):
             with self.lock, self.db:
                 self.db.execute("DELETE FROM users WHERE user_id=? AND verified_at IS NULL", (user_id,))

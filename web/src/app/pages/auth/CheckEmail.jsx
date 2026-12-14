@@ -23,7 +23,7 @@ export function CheckEmail() {
   }
   return (
     <div className="page-narrow">
-      <h1>Check your UVA email</h1>
+      <h1>Check your email</h1>
       <p className="lede">We sent a link to <strong>{email || 'your email'}</strong>. Open it to confirm your account. It works for 24 hours.</p>
       <p className="muted">Nothing there? Check your junk folder, or send it again.</p>
       <div className="row">

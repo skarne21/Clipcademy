@@ -49,7 +49,7 @@ export function Landing() {
           </div>
           <div>
             <h2>Progress on any device</h2>
-            <p className="muted">Students sign in with their UVA email, so their answers follow them from laptop to phone.</p>
+            <p className="muted">Students can sign in with a verified email from any school, so their answers follow them from laptop to phone.</p>
           </div>
           <div>
             <h2>You stay in control</h2>

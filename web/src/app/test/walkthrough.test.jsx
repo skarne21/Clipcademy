@@ -41,7 +41,7 @@ describe('first sign-in welcome', () => {
     await user.click(within(await screen.findByRole('dialog', { name: 'Welcome to ClipCademy' })).getByRole('button', { name: 'Skip for now' }))
     await user.click(screen.getByRole('button', { name: 'Sign out' }))
     await user.click(within(await screen.findByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Sign in' }))
-    await user.type(await screen.findByLabelText('UVA email'), 'next@virginia.edu')
+    await user.type(await screen.findByLabelText('Email'), 'next@virginia.edu')
     await user.type(screen.getByLabelText('Password'), 'correct horse')
     await user.click(screen.getByRole('button', { name: 'Sign in' }))
     await user.type(await screen.findByLabelText('Code from your email'), server.outbox.at(-1).token)

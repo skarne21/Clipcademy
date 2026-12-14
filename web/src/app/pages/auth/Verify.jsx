@@ -35,7 +35,7 @@ export function Verify() {
     return (
       <div className="page-narrow">
         <h1>Email confirmed</h1>
-        <p className="lede">Your UVA email is confirmed. Sign in to {join ? 'join the class' : 'get started'}.</p>
+        <p className="lede">Your email is confirmed. Sign in to {join ? 'join the class' : 'get started'}.</p>
         <Link className="btn btn-primary" to="/signin" state={join ? { from: `/join/${join}` } : undefined}>Sign in</Link>
       </div>
     )
@@ -46,7 +46,7 @@ export function Verify() {
       <h1>Confirm your email</h1>
       <Alert>{error.message}</Alert>
       <form className="stack" onSubmit={resend}>
-        <Field label="UVA email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+        <Field label="Email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
         <Button type="submit">Send a new link</Button>
       </form>
     </div>

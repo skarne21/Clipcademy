@@ -2,7 +2,7 @@
 
 ## Product and account scope
 
-ClipCademy is a commercial product, not a research study. Student accounts are open across schools: any valid email address may be used, and the owner must verify control of that address. A school-domain email or UVA affiliation is not required. Email verification proves account access, not age or school enrollment.
+ClipCademy is a commercial product, not a research study. Student accounts are open across schools: any valid email address may be used, and the owner must verify control of that address. A school-domain email or UVA affiliation is not required. New accounts must self-report an age of at least 18; the server rejects lower ages and stores only an age-confirmation timestamp, not the exact age or birth date. This is self-attestation, not identity-based age verification, and does not by itself prove that the app is not likely to be accessed by under-18s under provider terms.
 
 Student note upload and generation are disabled unless both the feature flag and a non-empty data notice are configured. Keep them disabled until the privacy gate in [`PILOT_PRIVACY_GATE.md`](PILOT_PRIVACY_GATE.md) has an approved owner and evidence.
 

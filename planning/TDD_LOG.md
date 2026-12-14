@@ -506,6 +506,18 @@ Production web build passes and `git diff --check` reported no whitespace errors
 
 The note-upload test first failed when `CLIPCADEMY_STUDENT_GEMINI_PAID_SERVICE_CONFIRMED` was absent. The server now requires the operator's paid-service attestation as well as the feature flag and privacy notice; the focused upload/outline/generation tests pass with the guard.
 
+## Signup age threshold (US-113)
+
+Signup now requires a numeric self-reported age of at least 18 for both account roles. The exact age and date of birth are not stored; `users.age_confirmed_at` records only when the threshold was confirmed. Existing account databases are migrated with a nullable column so legacy accounts are not silently represented as having confirmed an age.
+
+| Step | Red | Green | What the tests caught |
+|---|---|---|---|
+| Store and API validation | The new age tests first failed because `AccountStore.sign_up` had no age input | Focused Python tests cover missing/17 rejection, age 18, confirmation-only storage, API errors and SQLite migration | Validation is enforced server-side rather than only in the form |
+| Signup UI and mock API | Signup previously had no age field and all account forms still required UVA email | Focused React auth/API tests pass | Age field is required with `min=18`; all sign-in, verification and reset forms accept any valid email |
+| Full checks | — | Production web build succeeds; full React suite passes 172 tests; all 344 `learning` backend tests pass under Python 3.11 | Tests cover the multi-school registration, server-side age rejection, age confirmation persistence, and legacy database migration |
+
+The self-attested 18+ gate blocks accounts that report a lower age; it is not identity-based age verification and does not by itself resolve Gemini's restriction concerning the likely audience of the whole API client. See `planning/PILOT_PRIVACY_GATE.md` and GitHub issue #166.
+
 ## Commercial multi-school student access (US-112)
 
 The product owner confirmed ClipCademy is commercial, not research, prefers Gemini, and wants students from schools beyond UVA to register directly.

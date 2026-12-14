@@ -57,7 +57,7 @@ function ShareCard({ cls, onNewCode }) {
         <Field label="Share link" readOnly value={link} className="grow" onFocus={(e) => e.target.select()} />
         <Button variant="secondary" onClick={copy}>Copy link</Button>
       </div>
-      <p className="small muted" style={{ marginTop: 12, marginBottom: 0 }}>Students sign in with their UVA email and join once. New units appear for them automatically.</p>
+      <p className="small muted" style={{ marginTop: 12, marginBottom: 0 }}>Students sign in with their verified email and join once. New units appear for them automatically.</p>
       <Modal open={confirm} title="Make a new class code?" onClose={() => setConfirm(false)}
         footer={<><Button variant="secondary" onClick={() => setConfirm(false)}>Cancel</Button><Button loading={busy} onClick={regenerate}>Make new code</Button></>}>
         <p>{cls.join_code} will stop working. Students who already joined stay in the class.</p>

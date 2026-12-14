@@ -88,7 +88,7 @@ class OneServer(unittest.TestCase):
 
     def test_same_origin_browser_signup_works_without_a_cross_origin_allowlist(self):
         signup = {'email': 'browser@virginia.edu', 'password': 'a sufficiently long password',
-                  'display_name': 'Browser Student', 'role': 'student'}
+                  'display_name': 'Browser Student', 'role': 'student', 'age': 18}
         status, _, _ = call(self.app, 'POST', '/accounts', signup,
                             headers={'Origin': 'http://localhost:8080', 'Host': 'localhost:8080'})
         self.assertEqual(status, 202)
