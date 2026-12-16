@@ -1,9 +1,9 @@
 // Pre-made sample content shared by the mock API, the landing page and the walkthrough (US-81). Nothing here calls an
 // AI provider. The clips are the team's reviewed DNA replication clips from video/media, copied into
-// public/walkthrough by scripts/build-walkthrough.mjs; transcripts come from public/walkthrough/manifest.json.
+// public/walkthrough by scripts/build-walkthrough.mjs; transcript metadata is bundled from manifest.json.
 // The shape follows the course payload the real server returns (planning/V2_PILOT_API_CONTRACT.md); SAMPLE_KEY is a
 // private answer key that only the mock server and the tour read. Students never receive it.
-import manifest from '../../../public/walkthrough/manifest.json'
+import manifest from './manifest.json'
 
 const clip = (file, title, extra = {}) => ({
   title, transcript: manifest[file].transcript, duration_seconds: manifest[file].duration_seconds,

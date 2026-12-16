@@ -257,6 +257,12 @@ class AccountApiTests(unittest.TestCase):
         self.assertEqual((status, result['duplicate']), (201, False))
         status, _, duplicate = self.call('POST', '/student/analytics', event, student)
         self.assertEqual((status, duplicate['duplicate']), (200, True))
+        for event_id, event_name in [
+                ('e28c605e-792c-4d83-846b-5e841d824381', 'sample_opened'),
+                ('bf6a22bc-0380-4ccd-a240-44f044bdb886', 'sample_completed')]:
+            status, _, result = self.call('POST', '/student/analytics',
+                                          {'event_id': event_id, 'event_name': event_name}, student)
+            self.assertEqual((status, result['duplicate']), (201, False))
         user_id = self.store.user_by_email('analytics@example.edu')['user_id']
         study_event_id = '4d73ba68-cfef-4cd3-8b32-a4f5f5ceac17'
         self.course_store.record_student_analytics_event(study_event_id, user_id, 'first_question_answered',
@@ -282,6 +288,9 @@ class AccountApiTests(unittest.TestCase):
         created_event = next(row for row in events['events'] if row['event_name'] == 'study_set_created')
         self.assertEqual((status, created_event['count'], events['retention']['activated_users'],
                           events['retention']['retained_7_day_users']), (200, 1, 1, 1))
+        sample_counts = {row['event_name']: row['count'] for row in events['events']
+                         if row['event_name'].startswith('sample_')}
+        self.assertEqual(sample_counts, {'sample_opened': 1, 'sample_completed': 1})
         course = self.course_store.student_study_course(created['study_set_id'], user_id)
         self.course_store.x('INSERT INTO jobs (job_id,course_id,status,report,created_at,finished_at) '
                             'VALUES (?,?,?,?,?,?)', ('analytics-cost-job', course['course_id'], 'done',

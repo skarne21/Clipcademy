@@ -540,7 +540,7 @@ export function createMockServer({ persist = false, latency = 0, autoFinish = fa
   })
   on('POST', '/student/analytics', ({ body }) => {
     const u = student()
-    const allowed = new Set(['study_set_create_started', 'study_set_created', 'material_upload_completed', 'outline_ready',
+    const allowed = new Set(['sample_opened', 'sample_completed', 'study_set_create_started', 'study_set_created', 'material_upload_completed', 'outline_ready',
       'outline_accepted', 'generation_started', 'generation_ready', 'generation_failed', 'first_question_answered',
       'topic_completed', 'study_set_completed', 'return_session_started', 'content_issue_reported', 'study_set_deleted'])
     if (typeof body.event_name !== 'string' || !allowed.has(body.event_name)) fail(400, 'event_name', 'event name is not allowed', 'INVALID_ANALYTICS_EVENT')

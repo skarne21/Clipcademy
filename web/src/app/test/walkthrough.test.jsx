@@ -1,5 +1,6 @@
 // US-81: interactive walkthrough on pre-made content. No AI calls, no credits, no waiting.
 import { describe, expect, it } from 'vitest'
+import { waitFor } from '@testing-library/react'
 import { screen, within } from '@testing-library/react'
 import { createMockServer } from '../api/mock.js'
 import { setup } from './helpers.jsx'
@@ -113,7 +114,8 @@ describe('student tour', () => {
     const { user } = setup({ path: '/student', server, signIn: student.user_id })
     await user.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Start the tour' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Student walkthrough' })).toBeInTheDocument()
-    const before = calls.length
+    await waitFor(() => expect(server.state.analyticsEvents.map((event) => event.event_name)).toContain('sample_opened'))
+    const beforeFinish = calls.length
     expect(screen.getByText('Step 1 of 4')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Answer from memory first' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: /^B\b/ }))
@@ -133,8 +135,9 @@ describe('student tour', () => {
     expect(screen.getByRole('heading', { name: 'Reviews come back when they’re due' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Finish' }))
     expect(await screen.findByRole('heading', { level: 1, name: 'Your classes' })).toBeInTheDocument()
-    expect(calls.slice(before)).toEqual(['POST /accounts/me/tours', 'GET /classes', 'GET /student/study-sets',
-      'POST /student/analytics'])
+    expect(server.state.analyticsEvents.map((event) => event.event_name)).toContain('sample_completed')
+    expect(calls.slice(beforeFinish)).toEqual(['POST /student/analytics', 'POST /accounts/me/tours',
+      'GET /classes', 'GET /student/study-sets', 'POST /student/analytics'])
     expect(seen(student)).toEqual(['student'])
   })
 

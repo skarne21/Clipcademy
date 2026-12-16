@@ -1,7 +1,7 @@
 // US-81: interactive walkthrough. Every control works, but on pre-made content from src/app/sample/ — no AI calls,
 // no credits, no waiting. The only request is POST /auth/me/tours to remember the tour was seen.
 // Teachers get the teacher side, then the student side; students get the student side only.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { homeFor, useAuth } from '../auth.jsx'
 import { Alert, Badge, Button, Field, Modal, ProgressBar } from '../components/ui.jsx'
@@ -175,16 +175,28 @@ export function TourPage() {
   const [step, setStep] = useState(0)
   const [state, setState] = useState({ uploaded: false, cap: 4, instructions: '', topics: SAMPLE_OUTLINE_TOPICS.map((t) => t.name),
     style: 'stick_figure', character: 'nerd', background: 'meadow', checks: [false, false, false], published: false })
+  const sampleOpened = useRef(false)
+  const sampleCompleted = useRef(false)
   const set = (changes) => setState((s) => ({ ...s, ...changes }))
   const steps = tour === 'teacher' ? teacherSteps(state, set) : studentSteps(state, set)
   const [title, body] = steps[step]
   const last = step === steps.length - 1
 
+  useEffect(() => {
+    if (tour !== 'student' || user?.role !== 'student' || sampleOpened.current) return
+    sampleOpened.current = true
+    api.trackStudyEvent('sample_opened')
+  }, [api, tour, user?.role])
+
   const remember = async (name) => {
     if (!user || user.tours_seen.includes(name)) return
     try { const r = await api.markTourSeen(name); setUser(r.user) } catch { /* not critical */ }
   }
-  const leave = async (name = tour) => {
+  const leave = async (name = tour, completed = false) => {
+    if (completed && tour === 'student' && user?.role === 'student' && !sampleCompleted.current) {
+      sampleCompleted.current = true
+      await api.trackStudyEvent('sample_completed')
+    }
     await remember(name)
     navigate(user ? homeFor(user) : '/')
   }
@@ -211,7 +223,7 @@ export function TourPage() {
           <Button variant="secondary" disabled={step === 0} onClick={() => setStep(step - 1)}>Back</Button>
           {!last && <Button onClick={() => setStep(step + 1)}>Next</Button>}
           {last && tour === 'teacher' && <Button onClick={toStudentSide}>Continue to the student side</Button>}
-          {last && tour === 'student' && <Button onClick={() => leave('student')}>Finish</Button>}
+          {last && tour === 'student' && <Button onClick={() => leave('student', true)}>Finish</Button>}
         </div>
       </section>
       {!user && <p className="muted" style={{ marginTop: 16 }}>Like what you see? <Link to="/signup">Create your account</Link>.</p>}

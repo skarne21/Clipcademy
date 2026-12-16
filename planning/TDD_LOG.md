@@ -551,3 +551,13 @@ The product owner confirmed ClipCademy is commercial, not research, prefers Gemi
 | Full backend regression | Initial sandbox run could not bind the local test server | With localhost socket access, all 341 `learning` tests pass under Python 3.11 | Existing account, course, and local server integration behaviors remain green |
 
 GitHub issue [#165](https://github.com/skarne21/Clipcademy/issues/165) tracks the multi-school account story. The commercial readiness gate now removes IRB as a launch requirement and records provider eligibility, audience age, privacy notice, retention, and deletion as the remaining product launch checks. The Gemini terms review is documented in `planning/PILOT_PRIVACY_GATE.md`; provider preference does not remove those terms or confirm billing. Student note processing remains disabled until the product's cross-school audience and provider path are confirmed.
+
+## Walkthrough and analytics follow-up
+
+| Step | Red | Green | What the tests cover |
+|---|---|---|---|
+| Sample funnel events | Student tour test first failed because the authenticated tour did not send sample-open/completion events; backend allowlist test now submits both events | Student analytics accepts and aggregates `sample_opened` and `sample_completed`; tour sends them for signed-in students and excludes guest/skip completion | Walkthrough funnel reporting without adding guest tracking |
+| Bundled sample manifest | New manifest consistency test failed because the app imported the manifest from `public/`, which Vite does not serve as a source module | Build script now generates an app-bundled copy; consistency test checks it against the public media manifest | Dev-server module request succeeds without the public-directory import warning |
+| Web verification | — | All 176 React tests pass; production build and `npm run check` pass; dev-server request returns HTTP 200; `git diff --check` is clean | Full web regression and sample data integrity |
+
+Backend regression tests were updated for the new accepted event names, but could not be rerun in this environment because Python and Docker are unavailable.

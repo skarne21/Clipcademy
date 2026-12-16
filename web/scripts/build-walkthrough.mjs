@@ -6,6 +6,7 @@ import { resolve } from 'node:path'
 
 const MEDIA = resolve(import.meta.dirname, '../../video/media')
 const OUT = resolve(import.meta.dirname, '../public/walkthrough')
+const SAMPLE_MANIFEST = resolve(import.meta.dirname, '../src/app/sample/manifest.json')
 const CLIPS = {
   'polymerase-3prime': 'dna_replication.intro_1.d11ca1d4537082b5',
   'needs-a-start': 'dna_replication.intro_3.b851453dec165565',
@@ -16,6 +17,7 @@ const CLIPS = {
 }
 
 await mkdir(OUT, { recursive: true })
+await mkdir(resolve(import.meta.dirname, '../src/app/sample'), { recursive: true })
 const manifest = {}
 for (const [name, source] of Object.entries(CLIPS)) {
   await copyFile(`${MEDIA}/${source}.mp4`, `${OUT}/${name}.mp4`)
@@ -23,5 +25,9 @@ for (const [name, source] of Object.entries(CLIPS)) {
   const meta = JSON.parse(await readFile(`${MEDIA}/${source}.json`, 'utf8'))
   manifest[name] = { source, transcript: meta.transcript, duration_seconds: meta.duration_seconds, source_refs: meta.source_refs }
 }
-await writeFile(`${OUT}/manifest.json`, `${JSON.stringify(manifest, null, 2)}\n`)
+const serializedManifest = `${JSON.stringify(manifest, null, 2)}\n`
+await Promise.all([
+  writeFile(`${OUT}/manifest.json`, serializedManifest),
+  writeFile(SAMPLE_MANIFEST, serializedManifest),
+])
 console.log(`copied ${Object.keys(CLIPS).length} clips to public/walkthrough`)

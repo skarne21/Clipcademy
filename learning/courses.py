@@ -37,6 +37,7 @@ MAX_PROVIDER_REQUEST_BYTES = 18 * 1024 * 1024
 MAX_JSON = 64 * 1024
 SUPPORTED = {'.pdf': 'application/pdf', '.txt': 'text/plain', '.md': 'text/markdown'}
 STUDENT_ANALYTICS_EVENTS = frozenset({
+    'sample_opened', 'sample_completed',
     'study_set_create_started', 'study_set_created', 'material_upload_completed', 'outline_ready',
     'outline_accepted', 'generation_started', 'generation_ready', 'generation_failed',
     'first_question_answered', 'topic_completed', 'study_set_completed', 'return_session_started',
